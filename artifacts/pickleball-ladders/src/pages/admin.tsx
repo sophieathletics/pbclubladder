@@ -1098,7 +1098,26 @@ function AdminClubsPanel() {
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
 
+  const clubAction = useMutation({
+    mutationFn: async ({ id, action }: { id: string; action: "suspend" | "reactivate" | "delete" }) => {
+      const token = localStorage.getItem(TOKEN_KEY);
+      const r = await fetch(
+        API_BASE + (action === "delete" ? `/api/admin/clubs/${id}` : `/api/admin/clubs/${id}/${action}`),
+        { method: action === "delete" ? "DELETE" : "POST", headers: { Authorization: `Bearer ${token}` } },
+      );
+      if (!r.ok) { const d = await r.json(); throw new Error(d.error); }
+      return r.json();
+    },
+    onSuccess: (_, { action }) => {
+      toast({ title: action === "suspend" ? "Club suspended" : action === "reactivate" ? "Club reactivated" : "Club deleted" });
+      qc.invalidateQueries({ queryKey: ["admin-clubs"] });
+      qc.invalidateQueries({ queryKey: ["clubs"] });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
   const statusColor: Record<string, string> = {
+    suspended: "bg-gray-200 text-gray-700",
     pending: "bg-yellow-100 text-yellow-800",
     approved: "bg-green-100 text-green-800",
     rejected: "bg-red-100 text-red-800",
@@ -1132,7 +1151,7 @@ function AdminClubsPanel() {
                 )}
                 {club.description && <p className="text-sm mt-1">{club.description}</p>}
                 <p className="text-xs text-muted-foreground mt-1">
-                  Applied {new Date(club.createdAt).toLocaleDateString()} · {club.memberCount ?? 0} members
+                  Applied {new Date(club.createdAt).toLocaleDateString()} · {club.memberCount ?? 0} members · {club.ladderCount ?? 0} ladders
                 </p>
               </div>
               {club.status === "pending" && (
@@ -1145,10 +1164,50 @@ function AdminClubsPanel() {
                   </Button>
                 </div>
               )}
-              {club.status === "approved" && (
-                <Button size="sm" variant="outline" asChild>
-                  <a href={`/clubs/${club.slug}`} target="_blank" rel="noopener noreferrer">View page</a>
-                </Button>
+              {club.status !== "pending" && (
+                <div className="flex gap-2 shrink-0 flex-wrap">
+                  {club.status === "approved" && (
+                    <>
+                      <Button size="sm" variant="outline" asChild>
+                        <a href={`/clubs/${club.slug}`} target="_blank" rel="noopener noreferrer">View page</a>
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => clubAction.mutate({ id: club.id, action: "suspend" })} disabled={clubAction.isPending} data-testid={`btn-suspend-club-${club.slug}`}>
+                        Suspend
+                      </Button>
+                    </>
+                  )}
+                  {club.status === "suspended" && (
+                    <Button size="sm" variant="outline" onClick={() => clubAction.mutate({ id: club.id, action: "reactivate" })} disabled={clubAction.isPending} data-testid={`btn-reactivate-club-${club.slug}`}>
+                      Reactivate
+                    </Button>
+                  )}
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button size="sm" variant="destructive" disabled={clubAction.isPending || (club.ladderCount ?? 0) > 0} title={(club.ladderCount ?? 0) > 0 ? "Delete this club's ladders first" : undefined} data-testid={`btn-delete-club-${club.slug}`}>
+                        Delete
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>Delete {club.name}?</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          This permanently removes the club and its {club.memberCount ?? 0} memberships. Player accounts are kept. This cannot be undone.
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction onClick={() => clubAction.mutate({ id: club.id, action: "delete" })}>
+                          Delete club
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                </div>
+              )}
+              {club.status !== "pending" && (club.ladderCount ?? 0) > 0 && (
+                <p className="w-full text-xs text-muted-foreground">
+                  Delete is available once the club has no ladders left.
+                </p>
               )}
             </div>
           </CardContent>

@@ -131,7 +131,9 @@ router.get("/admin/clubs", requireAdmin, async (_req, res): Promise<void> => {
   const enriched = await Promise.all(clubs.map(async (club) => {
     const [memberCount] = await db.select({ count: sql<number>`count(*)::int` })
       .from(clubMembersTable).where(eq(clubMembersTable.clubId, club.id));
-    return { ...club, memberCount: memberCount?.count ?? 0 };
+    const [ladderCount] = await db.select({ count: sql<number>`count(*)::int` })
+      .from(laddersTable).where(eq(laddersTable.clubId, club.id));
+    return { ...club, memberCount: memberCount?.count ?? 0, ladderCount: ladderCount?.count ?? 0 };
   }));
   res.json(enriched);
 });
@@ -196,6 +198,41 @@ router.post("/admin/clubs/:id/reject", requireAdmin, express.json(), async (req,
   if (!club) { res.status(404).json({ error: "Club not found" }); return; }
 
   try { sendClubRejectedEmail(club); } catch (e) { /* non-fatal */ }
+  res.json({ success: true });
+});
+
+// ── Platform admin: suspend / reactivate a club ──────────────────────────────
+
+router.post("/admin/clubs/:id/suspend", requireAdmin, async (req, res): Promise<void> => {
+  const [club] = await db.update(clubsTable)
+    .set({ status: "suspended" })
+    .where(and(eq(clubsTable.id, req.params.id), eq(clubsTable.status, "approved")))
+    .returning();
+  if (!club) { res.status(404).json({ error: "Approved club not found" }); return; }
+  res.json({ success: true });
+});
+
+router.post("/admin/clubs/:id/reactivate", requireAdmin, async (req, res): Promise<void> => {
+  const [club] = await db.update(clubsTable)
+    .set({ status: "approved" })
+    .where(and(eq(clubsTable.id, req.params.id), eq(clubsTable.status, "suspended")))
+    .returning();
+  if (!club) { res.status(404).json({ error: "Suspended club not found" }); return; }
+  res.json({ success: true });
+});
+
+// ── Platform admin: delete a club (only once it has no ladders) ──────────────
+
+router.delete("/admin/clubs/:id", requireAdmin, async (req, res): Promise<void> => {
+  const { id } = req.params;
+  const [ladderCount] = await db.select({ count: sql<number>`count(*)::int` })
+    .from(laddersTable).where(eq(laddersTable.clubId, id));
+  if ((ladderCount?.count ?? 0) > 0) {
+    res.status(409).json({ error: "This club still has ladders. Delete or move them first." });
+    return;
+  }
+  const [club] = await db.delete(clubsTable).where(eq(clubsTable.id, id)).returning();
+  if (!club) { res.status(404).json({ error: "Club not found" }); return; }
   res.json({ success: true });
 });
 
