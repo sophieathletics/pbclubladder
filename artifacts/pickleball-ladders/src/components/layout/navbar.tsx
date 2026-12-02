@@ -41,6 +41,9 @@ export function Navbar() {
       <Link href="/leaderboard" className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-leaderboard">
         Leaderboard
       </Link>
+      <Link href="/clubs" className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-clubs">
+        Clubs
+      </Link>
       {player && (
         <>
           <Link href="/dashboard" className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-dashboard">
