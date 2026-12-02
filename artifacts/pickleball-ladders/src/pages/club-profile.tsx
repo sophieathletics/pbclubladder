@@ -1,3 +1,4 @@
+import { API_BASE, TOKEN_KEY } from "@/lib/api-base";
 import { useParams, Link } from "wouter";
 import { MainLayout } from "@/components/layout/main-layout";
 import { Card, CardContent } from "@/components/ui/card";
@@ -13,7 +14,7 @@ function useClubProfile(slug: string) {
   return useQuery<any>({
     queryKey: ["club", slug],
     queryFn: async () => {
-      const r = await fetch(`/api/clubs/${slug}`);
+      const r = await fetch(API_BASE + `/api/clubs/${slug}`);
       if (!r.ok) throw new Error("Club not found");
       return r.json();
     },
@@ -25,9 +26,9 @@ function useMyClubs() {
   return useQuery<any[]>({
     queryKey: ["my-clubs"],
     queryFn: async () => {
-      const token = localStorage.getItem("auth_token");
+      const token = localStorage.getItem(TOKEN_KEY);
       if (!token) return [];
-      const r = await fetch("/api/my-clubs", { headers: { Authorization: `Bearer ${token}` } });
+      const r = await fetch(API_BASE + "/api/my-clubs", { headers: { Authorization: `Bearer ${token}` } });
       if (!r.ok) return [];
       return r.json();
     },
@@ -42,7 +43,7 @@ function formatDateRange(start?: string, end?: string) {
 
 export default function ClubProfile() {
   const { slug } = useParams<{ slug: string }>();
-  const { player } = useAuth() as any;
+  const { token: player } = useAuth();
   const { toast } = useToast();
   const qc = useQueryClient();
 
@@ -53,8 +54,8 @@ export default function ClubProfile() {
 
   const join = useMutation({
     mutationFn: async () => {
-      const token = localStorage.getItem("auth_token");
-      const r = await fetch(`/api/clubs/${slug}/join`, {
+      const token = localStorage.getItem(TOKEN_KEY);
+      const r = await fetch(API_BASE + `/api/clubs/${slug}/join`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
       });

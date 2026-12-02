@@ -1,3 +1,4 @@
+import { API_BASE } from "@/lib/api-base";
 import { useState } from "react";
 import { Link } from "wouter";
 import { MainLayout } from "@/components/layout/main-layout";
@@ -35,7 +36,7 @@ export default function ClubApply() {
     e.preventDefault();
     setLoading(true);
     try {
-      const r = await fetch("/api/clubs/apply", {
+      const r = await fetch(API_BASE + "/api/clubs/apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),

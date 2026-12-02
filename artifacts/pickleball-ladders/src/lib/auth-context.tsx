@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useCallback, type ReactNode } from
 import { setAuthTokenGetter } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 
-const TOKEN_KEY = "pickle_auth_token";
+import { TOKEN_KEY } from "./api-base";
 
 interface AuthContextValue {
   token: string | null;

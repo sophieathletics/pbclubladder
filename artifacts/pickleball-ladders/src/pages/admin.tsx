@@ -1,3 +1,4 @@
+import { API_BASE, TOKEN_KEY } from "@/lib/api-base";
 import { useState, useEffect } from "react";
 import { Link } from "wouter";
 import {
@@ -1065,8 +1066,8 @@ function AdminClubsPanel() {
   const { data: clubs, isLoading } = useQuery<any[]>({
     queryKey: ["admin-clubs"],
     queryFn: async () => {
-      const token = localStorage.getItem("auth_token");
-      const r = await fetch("/api/admin/clubs", { headers: { Authorization: `Bearer ${token}` } });
+      const token = localStorage.getItem(TOKEN_KEY);
+      const r = await fetch(API_BASE + "/api/admin/clubs", { headers: { Authorization: `Bearer ${token}` } });
       if (!r.ok) throw new Error("Failed");
       return r.json();
     },
@@ -1074,8 +1075,8 @@ function AdminClubsPanel() {
 
   const approve = useMutation({
     mutationFn: async (id: string) => {
-      const token = localStorage.getItem("auth_token");
-      const r = await fetch(`/api/admin/clubs/${id}/approve`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+      const token = localStorage.getItem(TOKEN_KEY);
+      const r = await fetch(API_BASE + `/api/admin/clubs/${id}/approve`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
       if (!r.ok) { const d = await r.json(); throw new Error(d.error); }
       return r.json();
     },
@@ -1088,8 +1089,8 @@ function AdminClubsPanel() {
 
   const reject = useMutation({
     mutationFn: async (id: string) => {
-      const token = localStorage.getItem("auth_token");
-      const r = await fetch(`/api/admin/clubs/${id}/reject`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+      const token = localStorage.getItem(TOKEN_KEY);
+      const r = await fetch(API_BASE + `/api/admin/clubs/${id}/reject`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
       if (!r.ok) { const d = await r.json(); throw new Error(d.error); }
       return r.json();
     },

@@ -1,3 +1,4 @@
+import { API_BASE } from "@/lib/api-base";
 import { Link } from "wouter";
 import { MainLayout } from "@/components/layout/main-layout";
 import { Card, CardContent } from "@/components/ui/card";
@@ -12,7 +13,7 @@ function useListClubs() {
   return useQuery<any[]>({
     queryKey: ["clubs"],
     queryFn: async () => {
-      const r = await fetch("/api/clubs");
+      const r = await fetch(API_BASE + "/api/clubs");
       if (!r.ok) throw new Error("Failed to fetch clubs");
       return r.json();
     },
