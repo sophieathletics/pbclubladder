@@ -8,6 +8,8 @@ import { useGetLadder, useGetCurrentPlayer, useListLadders, useGetMyTeams } from
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { STATE_NAME } from "@/lib/us-states";
+import { useQuery } from "@tanstack/react-query";
+import { API_BASE } from "@/lib/api-base";
 
 function isLadderEligible(sex: string | null | undefined, category: string | null | undefined): boolean {
   const cat = category ?? "coed";
@@ -40,6 +42,14 @@ export default function Home() {
   const { data: currentPlayer } = useGetCurrentPlayer();
   const { data: laddersData, isLoading: isLoadingLadders } = useListLadders();
   const { data: myTeamsData } = useGetMyTeams();
+  const { data: clubs } = useQuery<any[]>({
+    queryKey: ["clubs"],
+    queryFn: async () => {
+      const r = await fetch(API_BASE + "/api/clubs");
+      if (!r.ok) throw new Error("Failed to fetch clubs");
+      return r.json();
+    },
+  });
   const playerSex = (currentPlayer as any)?.sex as string | undefined;
   const myLadderIds = useMemo(
     () => new Set(((myTeamsData as any[]) ?? []).map((t: any) => t.season?.ladderId).filter(Boolean)),
@@ -125,6 +135,9 @@ export default function Home() {
             </Button>
             <Button size="lg" variant="outline" asChild className="font-semibold px-8" data-testid="hero-btn-leaderboard">
               <Link href="/leaderboard">View Leaderboard</Link>
+            </Button>
+            <Button size="lg" variant="outline" asChild className="font-semibold px-8" data-testid="hero-btn-clubs">
+              <Link href="/clubs">Find a Club</Link>
             </Button>
           </div>
         </section>
@@ -384,6 +397,49 @@ export default function Home() {
           </section>
         )}
 
+        {clubs && clubs.length > 0 && (
+          <section className="max-w-3xl mx-auto w-full">
+            <div className="flex items-center justify-between mb-4 px-2 sm:px-4">
+              <h2 className="text-2xl font-bold flex items-center gap-2">
+                <Users className="w-6 h-6 text-primary" />
+                Clubs on the platform
+              </h2>
+              <Button variant="ghost" size="sm" className="group" asChild data-testid="btn-browse-clubs">
+                <Link href="/clubs" className="flex items-center gap-2">
+                  Browse all
+                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                </Link>
+              </Button>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-4">
+              {clubs.slice(0, 4).map((c: any) => (
+                <Link key={c.id} href={`/clubs/${c.slug}`} data-testid={`home-club-${c.slug}`}>
+                  <Card className="h-full hover:border-primary/40 transition-colors cursor-pointer">
+                    <CardContent className="p-5 flex items-center gap-4">
+                      {c.logoUrl ? (
+                        <img src={c.logoUrl} alt={c.name} className="w-12 h-12 rounded-lg object-cover shrink-0" />
+                      ) : (
+                        <div className="w-12 h-12 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                          <Trophy className="w-6 h-6" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <h3 className="font-semibold text-foreground truncate">{c.name}</h3>
+                        <p className="text-xs text-muted-foreground mt-1">
+                          {[
+                            [c.city, c.state].filter(Boolean).join(", "),
+                            `${c.ladderCount ?? 0} active ${c.ladderCount === 1 ? "ladder" : "ladders"}`,
+                          ].filter(Boolean).join(" · ")}
+                        </p>
+                      </div>
+                    </CardContent>
+                  </Card>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* Feature cards — below */}
         <section className="max-w-5xl mx-auto w-full grid sm:grid-cols-3 gap-6">
           <Card className="bg-card">
@@ -413,6 +469,30 @@ export default function Home() {
               </p>
             </CardContent>
           </Card>
+        </section>
+
+        <section className="max-w-5xl mx-auto w-full rounded-3xl border border-primary/10 bg-primary/5 px-6 py-10 md:px-10 flex flex-col md:flex-row md:items-center gap-6">
+          <div className="flex-1">
+            <h2 className="text-2xl font-bold mb-2">Run your club's ladder here</h2>
+            <p className="text-muted-foreground mb-4 max-w-xl">
+              Give your club its own home on Pickleball Club Ladder. We handle the rankings, challenges and scheduling. You run the competition.
+            </p>
+            <ul className="space-y-2 text-sm">
+              {[
+                "Your own club page that members can find and join",
+                "As many ladders as you need, each with its own leaderboard",
+                "You set the entry fees, and your club keeps them",
+              ].map((line) => (
+                <li key={line} className="flex items-start gap-2">
+                  <Check className="w-4 h-4 text-primary mt-0.5 shrink-0" />
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <Button size="lg" asChild className="font-semibold px-8 shrink-0" data-testid="home-btn-start-club">
+            <Link href="/clubs/apply">Start a Club</Link>
+          </Button>
         </section>
       </div>
     </MainLayout>
