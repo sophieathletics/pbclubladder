@@ -7,6 +7,11 @@ import { sendClubApplicationReceivedEmail, sendClubApprovedEmail, sendClubReject
 
 const router: IRouter = Router();
 
+function publicClub(club: typeof clubsTable.$inferSelect) {
+  const { contactEmail, contactName, stripeCustomerId, stripeSubscriptionId, ...rest } = club;
+  return rest;
+}
+
 // ── Public: browse approved clubs ─────────────────────────────────────────────
 
 router.get("/clubs", async (req, res): Promise<void> => {
@@ -22,7 +27,7 @@ router.get("/clubs", async (req, res): Promise<void> => {
     const [memberCount] = await db.select({ count: sql<number>`count(*)::int` })
       .from(clubMembersTable)
       .where(eq(clubMembersTable.clubId, club.id));
-    return { ...club, ladderCount: ladderCount?.count ?? 0, memberCount: memberCount?.count ?? 0 };
+    return { ...publicClub(club), ladderCount: ladderCount?.count ?? 0, memberCount: memberCount?.count ?? 0 };
   }));
 
   res.json(enriched);
@@ -59,7 +64,7 @@ router.get("/clubs/:slug", async (req, res): Promise<void> => {
   const [memberCount] = await db.select({ count: sql<number>`count(*)::int` })
     .from(clubMembersTable).where(eq(clubMembersTable.clubId, club.id));
 
-  res.json({ ...club, ladders: enrichedLadders, memberCount: memberCount?.count ?? 0 });
+  res.json({ ...publicClub(club), ladders: enrichedLadders, memberCount: memberCount?.count ?? 0 });
 });
 
 // ── Public: apply to create a club ───────────────────────────────────────────
@@ -116,7 +121,7 @@ router.get("/my-clubs", requireAuth, async (req, res): Promise<void> => {
     .from(clubMembersTable)
     .innerJoin(clubsTable, eq(clubMembersTable.clubId, clubsTable.id))
     .where(eq(clubMembersTable.playerId, player.id));
-  res.json(memberships);
+  res.json(memberships.map((m) => ({ club: publicClub(m.club), role: m.role })));
 });
 
 // ── Platform admin: list all clubs (any status) ───────────────────────────────
