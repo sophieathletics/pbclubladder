@@ -1,9 +1,11 @@
 import { pgTable, text, uuid, timestamp, boolean, integer, date } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
+import { clubsTable } from "./clubs";
 
 export const laddersTable = pgTable("ladders", {
   id: uuid("id").primaryKey().defaultRandom(),
+  clubId: uuid("club_id").references(() => clubsTable.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
   description: text("description"),
   category: text("category").notNull().default("coed"),

@@ -27,9 +27,9 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { Shield, Users, BarChart3, CheckCircle, AlertTriangle, Activity, Loader2, Layers, Edit3, Plus, Minus, ChevronDown, ChevronRight, Mail, Phone, Trophy } from "lucide-react";
+import { Shield, Users, BarChart3, CheckCircle, AlertTriangle, Activity, Loader2, Layers, Edit3, Plus, Minus, ChevronDown, ChevronRight, Mail, Phone, Trophy, Building2 } from "lucide-react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { US_STATES, STATE_NAME } from "@/lib/us-states";
-import { useQueryClient } from "@tanstack/react-query";
 
 export default function Admin() {
   return (
@@ -187,6 +187,7 @@ function AdminContent() {
             <TabsTrigger value="players">Players</TabsTrigger>
             <TabsTrigger value="roster">Roster</TabsTrigger>
             <TabsTrigger value="inactivity">Inactivity Log</TabsTrigger>
+            <TabsTrigger value="clubs">Clubs</TabsTrigger>
           </TabsList>
           <TabsContent value="teams"><AdminTeamsPanel /></TabsContent>
 
@@ -401,6 +402,10 @@ function AdminContent() {
                 </CardContent>
               </Card>
             )}
+          </TabsContent>
+
+          <TabsContent value="clubs">
+            <AdminClubsPanel />
           </TabsContent>
         </Tabs>
       </div>
@@ -1045,6 +1050,105 @@ function AdminRosterPanel() {
                   </div>
                 );
               })}
+            </div>
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+function AdminClubsPanel() {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+
+  const { data: clubs, isLoading } = useQuery<any[]>({
+    queryKey: ["admin-clubs"],
+    queryFn: async () => {
+      const token = localStorage.getItem("auth_token");
+      const r = await fetch("/api/admin/clubs", { headers: { Authorization: `Bearer ${token}` } });
+      if (!r.ok) throw new Error("Failed");
+      return r.json();
+    },
+  });
+
+  const approve = useMutation({
+    mutationFn: async (id: string) => {
+      const token = localStorage.getItem("auth_token");
+      const r = await fetch(`/api/admin/clubs/${id}/approve`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+      if (!r.ok) { const d = await r.json(); throw new Error(d.error); }
+      return r.json();
+    },
+    onSuccess: (_, id) => {
+      toast({ title: "Club approved!" });
+      qc.invalidateQueries({ queryKey: ["admin-clubs"] });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const reject = useMutation({
+    mutationFn: async (id: string) => {
+      const token = localStorage.getItem("auth_token");
+      const r = await fetch(`/api/admin/clubs/${id}/reject`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+      if (!r.ok) { const d = await r.json(); throw new Error(d.error); }
+      return r.json();
+    },
+    onSuccess: () => { toast({ title: "Club rejected" }); qc.invalidateQueries({ queryKey: ["admin-clubs"] }); },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const statusColor: Record<string, string> = {
+    pending: "bg-yellow-100 text-yellow-800",
+    approved: "bg-green-100 text-green-800",
+    rejected: "bg-red-100 text-red-800",
+  };
+
+  if (isLoading) return <div className="py-8 text-center text-muted-foreground">Loading...</div>;
+
+  return (
+    <div className="space-y-3">
+      {(!clubs || clubs.length === 0) && (
+        <Card className="border-primary/10">
+          <CardContent className="py-8 text-center text-muted-foreground">No club applications yet.</CardContent>
+        </Card>
+      )}
+      {clubs?.map((club: any) => (
+        <Card key={club.id} className="border-primary/10">
+          <CardContent className="p-4">
+            <div className="flex items-start justify-between gap-4 flex-wrap">
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap mb-1">
+                  <p className="font-semibold">{club.name}</p>
+                  <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${statusColor[club.status] ?? ""}`}>
+                    {club.status}
+                  </span>
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  {club.contactName} · {club.contactEmail}
+                </p>
+                {(club.city || club.state) && (
+                  <p className="text-xs text-muted-foreground">{[club.city, club.state].filter(Boolean).join(", ")}</p>
+                )}
+                {club.description && <p className="text-sm mt-1">{club.description}</p>}
+                <p className="text-xs text-muted-foreground mt-1">
+                  Applied {new Date(club.createdAt).toLocaleDateString()} · {club.memberCount ?? 0} members
+                </p>
+              </div>
+              {club.status === "pending" && (
+                <div className="flex gap-2 shrink-0">
+                  <Button size="sm" onClick={() => approve.mutate(club.id)} disabled={approve.isPending}>
+                    Approve
+                  </Button>
+                  <Button size="sm" variant="destructive" onClick={() => reject.mutate(club.id)} disabled={reject.isPending}>
+                    Reject
+                  </Button>
+                </div>
+              )}
+              {club.status === "approved" && (
+                <Button size="sm" variant="outline" asChild>
+                  <a href={`/clubs/${club.slug}`} target="_blank" rel="noopener noreferrer">View page</a>
+                </Button>
+              )}
             </div>
           </CardContent>
         </Card>

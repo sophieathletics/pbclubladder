@@ -1,0 +1,183 @@
+import { useParams, Link } from "wouter";
+import { MainLayout } from "@/components/layout/main-layout";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Badge } from "@/components/ui/badge";
+import { Trophy, Users, MapPin, Calendar, DollarSign, ArrowRight, Check } from "lucide-react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/lib/auth-context";
+import { useToast } from "@/hooks/use-toast";
+
+function useClubProfile(slug: string) {
+  return useQuery<any>({
+    queryKey: ["club", slug],
+    queryFn: async () => {
+      const r = await fetch(`/api/clubs/${slug}`);
+      if (!r.ok) throw new Error("Club not found");
+      return r.json();
+    },
+    enabled: !!slug,
+  });
+}
+
+function useMyClubs() {
+  return useQuery<any[]>({
+    queryKey: ["my-clubs"],
+    queryFn: async () => {
+      const token = localStorage.getItem("auth_token");
+      if (!token) return [];
+      const r = await fetch("/api/my-clubs", { headers: { Authorization: `Bearer ${token}` } });
+      if (!r.ok) return [];
+      return r.json();
+    },
+  });
+}
+
+function formatDateRange(start?: string, end?: string) {
+  if (!start || !end) return "—";
+  const fmt = (d: string) => new Date(d + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return `${fmt(start)} – ${fmt(end)}`;
+}
+
+export default function ClubProfile() {
+  const { slug } = useParams<{ slug: string }>();
+  const { player } = useAuth() as any;
+  const { toast } = useToast();
+  const qc = useQueryClient();
+
+  const { data: club, isLoading, error } = useClubProfile(slug);
+  const { data: myClubs } = useMyClubs();
+
+  const isMember = myClubs?.some((m: any) => m.club?.slug === slug || m.club?.id === club?.id);
+
+  const join = useMutation({
+    mutationFn: async () => {
+      const token = localStorage.getItem("auth_token");
+      const r = await fetch(`/api/clubs/${slug}/join`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!r.ok) { const d = await r.json(); throw new Error(d.error); }
+      return r.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Joined!", description: `You're now a member of ${club?.name}.` });
+      qc.invalidateQueries({ queryKey: ["my-clubs"] });
+      qc.invalidateQueries({ queryKey: ["club", slug] });
+    },
+    onError: (err: any) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  if (isLoading) {
+    return (
+      <MainLayout>
+        <div className="max-w-3xl mx-auto py-8 px-4 space-y-4">
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-48 w-full" />
+        </div>
+      </MainLayout>
+    );
+  }
+
+  if (error || !club) {
+    return (
+      <MainLayout>
+        <div className="max-w-3xl mx-auto py-16 px-4 text-center">
+          <p className="text-muted-foreground">Club not found.</p>
+          <Button asChild className="mt-4" variant="outline"><Link href="/clubs">Browse Clubs</Link></Button>
+        </div>
+      </MainLayout>
+    );
+  }
+
+  const catLabel: Record<string, string> = { men: "Men's", women: "Women's", mixed: "Mixed", coed: "Co-ed" };
+
+  return (
+    <MainLayout>
+      <div className="max-w-3xl mx-auto py-8 px-4">
+        {/* Club header */}
+        <div className="flex items-start gap-4 mb-8">
+          {club.logoUrl ? (
+            <img src={club.logoUrl} alt={club.name} className="w-16 h-16 rounded-xl object-cover shrink-0" />
+          ) : (
+            <div className="w-16 h-16 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
+              <Trophy className="w-8 h-8 text-primary" />
+            </div>
+          )}
+          <div className="flex-1 min-w-0">
+            <h1 className="text-2xl sm:text-3xl font-black">{club.name}</h1>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1 text-sm text-muted-foreground">
+              {(club.city || club.state) && (
+                <span className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />{[club.city, club.state].filter(Boolean).join(", ")}</span>
+              )}
+              <span className="flex items-center gap-1"><Users className="w-3.5 h-3.5" />{club.memberCount ?? 0} members</span>
+            </div>
+            {club.description && <p className="text-sm text-muted-foreground mt-2">{club.description}</p>}
+          </div>
+          <div className="shrink-0">
+            {isMember ? (
+              <Button variant="secondary" disabled className="cursor-default">
+                <Check className="w-4 h-4 mr-1" /> Member
+              </Button>
+            ) : player ? (
+              <Button onClick={() => join.mutate()} disabled={join.isPending}>
+                {join.isPending ? "Joining..." : "Join Club"}
+              </Button>
+            ) : (
+              <Button asChild>
+                <Link href="/register">Join Club</Link>
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Ladders */}
+        <h2 className="text-lg font-bold mb-3">Active Ladders</h2>
+        {club.ladders?.length === 0 ? (
+          <Card>
+            <CardContent className="p-8 text-center text-muted-foreground">
+              No active ladders yet.
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="space-y-3">
+            {club.ladders?.map((ladder: any) => (
+              <Card key={ladder.id} className="hover:border-primary/40 transition-colors">
+                <CardContent className="p-5 flex flex-col sm:flex-row sm:items-center gap-4">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="font-semibold">{ladder.name}</h3>
+                      <Badge variant="outline" className="text-[10px]">{catLabel[ladder.category ?? "coed"]}</Badge>
+                    </div>
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1.5 text-xs text-muted-foreground">
+                      <span className="flex items-center gap-1"><Users className="w-3.5 h-3.5" />{ladder.teamCount ?? 0} teams</span>
+                      {ladder.activeSeason && (
+                        <span className="flex items-center gap-1">
+                          <Calendar className="w-3.5 h-3.5" />
+                          {formatDateRange(ladder.activeSeason.startDate, ladder.activeSeason.endDate)}
+                        </span>
+                      )}
+                      {ladder.entryFeeCents != null && (
+                        <span className="flex items-center gap-1 font-medium text-foreground">
+                          <DollarSign className="w-3.5 h-3.5" />{(ladder.entryFeeCents / 100).toFixed(2)} entry
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <Button asChild variant="outline" size="sm" className="shrink-0">
+                    <Link href={`/leaderboard?ladder=${ladder.id}`}>
+                      Standings <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                    </Link>
+                  </Button>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )}
+      </div>
+    </MainLayout>
+  );
+}

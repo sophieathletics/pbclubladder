@@ -12,6 +12,7 @@ import availabilityRouter from "./availability";
 import matchesRouter from "./matches";
 import notificationsRouter from "./notifications";
 import adminRouter from "./admin";
+import clubsRouter from "./clubs";
 import cronRouter from "./cron";
 
 const router: IRouter = Router();
@@ -29,6 +30,7 @@ router.use(availabilityRouter);
 router.use(matchesRouter);
 router.use(notificationsRouter);
 router.use(adminRouter);
+router.use(clubsRouter);
 router.use(cronRouter);
 
 export default router;

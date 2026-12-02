@@ -461,3 +461,57 @@ export async function sendAdminRemovedTeamEmail(to: string | string[], teamName:
     ),
   });
 }
+
+// ── Club emails ───────────────────────────────────────────────────────────────
+
+export async function sendClubApplicationReceivedEmail(club: { name: string; contactName: string; contactEmail: string; city?: string | null; state?: string | null }): Promise<void> {
+  const adminEmail = process.env.ADMIN_EMAIL ?? "admin@example.com";
+  sendEmail({
+    to: adminEmail,
+    subject: `New club application: ${club.name}`,
+    html: baseTemplate(
+      `<h2 style="margin:0 0 16px;font-size:22px;color:#111827">New Club Application</h2>
+<p><strong>${escapeHtml(club.name)}</strong> has applied to join PB Club Ladder.</p>
+<ul style="color:#4b5563;line-height:2">
+  <li><strong>Contact:</strong> ${escapeHtml(club.contactName)} (${escapeHtml(club.contactEmail)})</li>
+  <li><strong>Location:</strong> ${escapeHtml([club.city, club.state].filter(Boolean).join(", ") || "—")}</li>
+</ul>
+<p>Review and approve or reject the application in your admin panel.</p>`,
+      "Review Application",
+      `${APP_URL}/admin`
+    ),
+  });
+}
+
+export async function sendClubApprovedEmail(club: { name: string; contactName: string; contactEmail: string; slug: string }, tempPassword: string | null): Promise<void> {
+  const firstName = escapeHtml(club.contactName.split(" ")[0] ?? club.contactName);
+  const passwordLine = tempPassword
+    ? `<p style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:14px 18px;color:#166534"><strong>Temporary password:</strong> <code style="font-size:15px">${escapeHtml(tempPassword)}</code><br><span style="font-size:13px">Please change it after your first login.</span></p>`
+    : `<p>Log in with your existing PB Club Ladder account.</p>`;
+  sendEmail({
+    to: club.contactEmail,
+    subject: `Your club "${club.name}" has been approved!`,
+    html: baseTemplate(
+      `<h2 style="margin:0 0 16px;font-size:22px;color:#111827">Welcome to PB Club Ladder, ${firstName}!</h2>
+<p>Great news — <strong>${escapeHtml(club.name)}</strong> has been approved. Your club page is now live at:</p>
+<p style="font-size:16px;font-weight:600;color:#16a34a">${APP_URL}/clubs/${escapeHtml(club.slug)}</p>
+${passwordLine}
+<p>Log in to create your first ladder, invite players, and start competing.</p>`,
+      "Go to your club",
+      `${APP_URL}/clubs/${club.slug}`
+    ),
+  });
+}
+
+export async function sendClubRejectedEmail(club: { name: string; contactName: string; contactEmail: string }): Promise<void> {
+  const firstName = escapeHtml(club.contactName.split(" ")[0] ?? club.contactName);
+  sendEmail({
+    to: club.contactEmail,
+    subject: `Update on your PB Club Ladder application`,
+    html: baseTemplate(
+      `<h2 style="margin:0 0 16px;font-size:22px;color:#111827">Hi ${firstName},</h2>
+<p>Thank you for your interest in PB Club Ladder. After reviewing your application for <strong>${escapeHtml(club.name)}</strong>, we're not able to approve it at this time.</p>
+<p>If you have questions or would like to discuss further, please reply to this email.</p>`,
+    ),
+  });
+}

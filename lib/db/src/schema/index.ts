@@ -1,3 +1,5 @@
+export * from "./clubs";
+export * from "./clubMembers";
 export * from "./players";
 export * from "./ladders";
 export * from "./seasons";
