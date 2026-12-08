@@ -5,6 +5,7 @@ import { MainLayout } from "@/components/layout/main-layout";
 import { ProtectedRoute } from "@/components/layout/protected-route";
 import { LaddersManager } from "@/components/ladders-manager";
 import { SessionLaddersManager } from "@/components/session-ladders-manager";
+import { MlpEventsManager } from "@/components/mlp-events-manager";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -190,6 +191,7 @@ function ClubManageContent() {
           <TabsList className="mb-6 flex-wrap h-auto">
             <TabsTrigger value="ladders">Challenge ladders ({ladders.length})</TabsTrigger>
             <TabsTrigger value="weekly">Weekly ladders</TabsTrigger>
+            <TabsTrigger value="mlp">MLP leagues</TabsTrigger>
             <TabsTrigger value="teams">Teams ({teams.length})</TabsTrigger>
             <TabsTrigger value="members">Members ({members.length})</TabsTrigger>
             <TabsTrigger value="details">Club details</TabsTrigger>
@@ -201,6 +203,10 @@ function ClubManageContent() {
 
           <TabsContent value="weekly">
             <SessionLaddersManager clubId={club.id} clubSlug={club.slug} />
+          </TabsContent>
+
+          <TabsContent value="mlp">
+            <MlpEventsManager clubId={club.id} clubSlug={club.slug} />
           </TabsContent>
 
           <TabsContent value="teams" className="space-y-4">

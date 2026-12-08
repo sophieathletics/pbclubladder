@@ -1,0 +1,45 @@
+import { pgTable, text, uuid, timestamp, boolean, integer, date, jsonb } from "drizzle-orm/pg-core";
+import { clubsTable } from "./clubs";
+
+// MLP-style team events: teams of four or more play "ties" of four games
+// (women's doubles, men's doubles, two mixed), with a singles dreambreaker at 2-2.
+export const mlpEventsTable = pgTable("mlp_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  clubId: uuid("club_id").notNull().references(() => clubsTable.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  description: text("description"),
+  location: text("location"),
+  startTime: text("start_time"),
+  format: text("format").notNull().default("league"), // league (tournament to come)
+  gamePoints: integer("game_points").notNull().default(15), // rally scoring to 15 or 21
+  firstDate: date("first_date"),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Teams are entered by the club admin. The captain is matched to an account by email.
+export const mlpTeamsTable = pgTable("mlp_teams", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  eventId: uuid("event_id").notNull().references(() => mlpEventsTable.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  players: jsonb("players").$type<string[]>().notNull().default([]),
+  captainName: text("captain_name"),
+  captainEmail: text("captain_email"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type MlpGameKey = "wd" | "md" | "mx1" | "mx2" | "db";
+export type MlpScores = Partial<Record<MlpGameKey, [number, number] | null>>;
+
+export const mlpTiesTable = pgTable("mlp_ties", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  eventId: uuid("event_id").notNull().references(() => mlpEventsTable.id, { onDelete: "cascade" }),
+  stage: text("stage").notNull().default("regular"), // regular | semi | final | bronze
+  round: integer("round").notNull().default(1),
+  date: date("date"),
+  teamAId: uuid("team_a_id").notNull().references(() => mlpTeamsTable.id, { onDelete: "cascade" }),
+  teamBId: uuid("team_b_id").notNull().references(() => mlpTeamsTable.id, { onDelete: "cascade" }),
+  scores: jsonb("scores").$type<MlpScores>().notNull().default({}),
+  winnerId: uuid("winner_id"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});

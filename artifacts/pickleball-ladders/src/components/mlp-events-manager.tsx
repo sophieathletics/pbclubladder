@@ -1,0 +1,114 @@
+import { useState } from "react";
+import { Link } from "wouter";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useToast } from "@/hooks/use-toast";
+import { Users, ArrowRight } from "lucide-react";
+import { apiFetch } from "@/lib/api-base";
+import { formatSessionDate } from "@/lib/session-ladder-labels";
+
+const emptyForm = { name: "", gamePoints: "15", firstDate: "", startTime: "", location: "" };
+
+export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlug: string }) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [form, setForm] = useState(emptyForm);
+  const set = (k: keyof typeof emptyForm) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
+
+  const { data: events } = useQuery<any[]>({
+    queryKey: ["mlp-events", clubSlug],
+    queryFn: () => apiFetch(`/api/mlp-events?club=${encodeURIComponent(clubSlug)}`),
+  });
+
+  const create = useMutation({
+    mutationFn: () => apiFetch("/api/mlp-events", {
+      method: "POST",
+      body: JSON.stringify({ clubId, ...form, gamePoints: Number(form.gamePoints) }),
+    }),
+    onSuccess: () => {
+      toast({ title: "League created", description: "Open it to add the teams." });
+      setForm(emptyForm);
+      qc.invalidateQueries({ queryKey: ["mlp-events", clubSlug] });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  return (
+    <div className="space-y-4">
+      <Card className="border-primary/10">
+        <CardHeader><CardTitle className="text-base flex items-center gap-2"><Users className="w-4 h-4" /> MLP leagues</CardTitle></CardHeader>
+        <CardContent className="p-0">
+          <div className="divide-y">
+            {(events ?? []).length === 0 ? (
+              <p className="p-4 text-sm text-muted-foreground">No MLP leagues yet. Create one below.</p>
+            ) : events!.map((e) => (
+              <div key={e.id} className="p-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="font-medium text-sm">{e.name}</p>
+                    <Badge variant="outline" className="text-xs">Games to {e.gamePoints}</Badge>
+                    {!e.isActive && <Badge variant="secondary" className="text-xs">Hidden</Badge>}
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {e.teamCount} {e.teamCount === 1 ? "team" : "teams"}
+                    {e.weekCount > 0 ? ` · ${e.weekCount} weeks + playoffs` : " · schedule not made yet"}
+                    {e.firstDate && ` · starts ${formatSessionDate(e.firstDate)}`}
+                  </p>
+                </div>
+                <Button size="sm" variant="outline" asChild className="shrink-0" data-testid={`btn-open-mlp-${e.id}`}>
+                  <Link href={`/mlp/${e.id}`} className="flex items-center gap-1">Open <ArrowRight className="w-3.5 h-3.5" /></Link>
+                </Button>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card className="border-primary/10">
+        <CardHeader><CardTitle className="text-base">Create an MLP league</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-xs text-muted-foreground">
+            Teams of four or more play one match a week: women's doubles, men's doubles and two mixed games, with a singles dreambreaker at 2-2.
+            Every team meets every other team once, then the top four play semi-finals, a final and a bronze match on playoff night.
+          </p>
+          <div>
+            <Label className="text-xs">Name</Label>
+            <Input className="mt-1" value={form.name} onChange={(e) => set("name")(e.target.value)} placeholder="e.g. Spring MLP League" data-testid="input-mlp-name" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label className="text-xs">Games to (rally scoring)</Label>
+              <Select value={form.gamePoints} onValueChange={set("gamePoints")}>
+                <SelectTrigger className="mt-1" data-testid="select-mlp-points"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="15">15</SelectItem>
+                  <SelectItem value="21">21</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label className="text-xs">First week</Label>
+              <Input type="date" className="mt-1" value={form.firstDate} onChange={(e) => set("firstDate")(e.target.value)} data-testid="input-mlp-date" />
+            </div>
+            <div>
+              <Label className="text-xs">Start time (optional)</Label>
+              <Input className="mt-1" value={form.startTime} onChange={(e) => set("startTime")(e.target.value)} placeholder="e.g. 7:00 PM" />
+            </div>
+            <div>
+              <Label className="text-xs">Location (optional)</Label>
+              <Input className="mt-1" value={form.location} onChange={(e) => set("location")(e.target.value)} placeholder="e.g. Courts 1 to 4" />
+            </div>
+          </div>
+          <Button onClick={() => create.mutate()} disabled={create.isPending || !form.name.trim() || !form.firstDate} data-testid="btn-create-mlp">
+            {create.isPending ? "Creating..." : "Create league"}
+          </Button>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

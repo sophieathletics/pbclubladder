@@ -1,0 +1,336 @@
+import { Router, type IRouter, type Request, type Response } from "express";
+import { db, clubsTable, playersTable, mlpEventsTable, mlpTeamsTable, mlpTiesTable } from "@workspace/db";
+import { eq, and, asc, desc, inArray, ne, sql } from "drizzle-orm";
+import { requireAuth, isClubAdmin, parseToken } from "../lib/auth";
+import { tieResult, cleanScores, roundRobin, computeTeamStandings, addDays } from "../lib/mlpEngine";
+
+const router: IRouter = Router();
+
+type Event = typeof mlpEventsTable.$inferSelect;
+type Tie = typeof mlpTiesTable.$inferSelect;
+type Player = typeof playersTable.$inferSelect;
+
+const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const clean = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+const param = (req: Request, name: string) => String(req.params[name]);
+const GAME_POINTS = [15, 21];
+
+async function optionalPlayer(req: Request): Promise<Player | null> {
+  const header = req.headers.authorization;
+  const token = header?.startsWith("Bearer ") ? header.slice(7) : null;
+  const parsed = token ? parseToken(token) : null;
+  if (!parsed) return null;
+  const [player] = await db.select().from(playersTable).where(eq(playersTable.id, parsed.playerId));
+  return player && player.isActive ? player : null;
+}
+
+async function loadEvent(id: string, res: Response): Promise<Event | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) { res.status(404).json({ error: "Event not found" }); return null; }
+  const [event] = await db.select().from(mlpEventsTable).where(eq(mlpEventsTable.id, id)).limit(1);
+  if (!event) { res.status(404).json({ error: "Event not found" }); return null; }
+  return event;
+}
+
+async function loadManagedEvent(req: Request, res: Response, id: string): Promise<Event | null> {
+  const event = await loadEvent(id, res);
+  if (!event) return null;
+  if (!(await isClubAdmin((req as any).player, event.clubId))) {
+    res.status(403).json({ error: "Not an admin of this club" });
+    return null;
+  }
+  return event;
+}
+
+const eventTeams = (eventId: string) =>
+  db.select().from(mlpTeamsTable).where(eq(mlpTeamsTable.eventId, eventId)).orderBy(asc(mlpTeamsTable.createdAt));
+const eventTies = (eventId: string) =>
+  db.select().from(mlpTiesTable).where(eq(mlpTiesTable.eventId, eventId)).orderBy(asc(mlpTiesTable.round), asc(mlpTiesTable.updatedAt));
+
+function teamInput(body: any): { error: string } | { values: { name: string; players: string[]; captainName: string | null; captainEmail: string | null } } {
+  const name = clean(body.name);
+  if (!name) return { error: "Team name is required" };
+  const players = Array.isArray(body.players)
+    ? body.players.map((p: unknown) => clean(p)).filter((p: string | null): p is string => !!p).slice(0, 12)
+    : [];
+  const captainEmail = clean(body.captainEmail)?.toLowerCase() ?? null;
+  if (captainEmail && !/^\S+@\S+\.\S+$/.test(captainEmail)) return { error: "The captain's email doesn't look right" };
+  return { values: { name, players, captainName: clean(body.captainName), captainEmail } };
+}
+
+// Keeps the final and the bronze match in step with the semi-final results.
+async function syncPlayoffs(eventId: string): Promise<void> {
+  const ties = await eventTies(eventId);
+  const semis = ties.filter((t) => t.stage === "semi").sort((a, b) => a.round - b.round);
+  if (semis.length !== 2) return;
+  const later = ties.filter((t) => t.stage === "final" || t.stage === "bronze");
+  const loser = (t: Tie) => (t.winnerId === t.teamAId ? t.teamBId : t.teamAId);
+
+  if (!semis.every((s) => s.winnerId)) {
+    const untouched = later.filter((t) => Object.keys(t.scores ?? {}).length === 0).map((t) => t.id);
+    if (untouched.length > 0) await db.delete(mlpTiesTable).where(inArray(mlpTiesTable.id, untouched));
+    return;
+  }
+  const wanted = [
+    { stage: "final", teamAId: semis[0].winnerId!, teamBId: semis[1].winnerId! },
+    { stage: "bronze", teamAId: loser(semis[0]), teamBId: loser(semis[1]) },
+  ];
+  for (const w of wanted) {
+    const existing = later.find((t) => t.stage === w.stage);
+    if (!existing) {
+      await db.insert(mlpTiesTable).values({ eventId, stage: w.stage, round: 2, date: semis[0].date, teamAId: w.teamAId, teamBId: w.teamBId });
+    } else if (existing.teamAId !== w.teamAId || existing.teamBId !== w.teamBId) {
+      await db.update(mlpTiesTable)
+        .set({ teamAId: w.teamAId, teamBId: w.teamBId, scores: {}, winnerId: null, updatedAt: new Date() })
+        .where(eq(mlpTiesTable.id, existing.id));
+    }
+  }
+}
+
+// ── Public ────────────────────────────────────────────────────────────────────
+
+router.get("/mlp-events", async (req, res): Promise<void> => {
+  const slug = clean(req.query.club);
+  if (!slug) { res.status(400).json({ error: "club is required" }); return; }
+  const [club] = await db.select().from(clubsTable).where(eq(clubsTable.slug, slug)).limit(1);
+  if (!club) { res.json([]); return; }
+  const player = await optionalPlayer(req);
+  const manages = player ? await isClubAdmin(player, club.id) : false;
+  if (club.status !== "approved" && !manages) { res.json([]); return; }
+
+  const events = await db.select().from(mlpEventsTable)
+    .where(eq(mlpEventsTable.clubId, club.id)).orderBy(desc(mlpEventsTable.createdAt));
+  const out = await Promise.all(events.filter((e) => manages || e.isActive).map(async (e) => {
+    const [teamCount] = await db.select({ count: sql<number>`count(*)::int` }).from(mlpTeamsTable).where(eq(mlpTeamsTable.eventId, e.id));
+    const [weeks] = await db.select({ count: sql<number>`count(distinct ${mlpTiesTable.round})::int` }).from(mlpTiesTable)
+      .where(and(eq(mlpTiesTable.eventId, e.id), eq(mlpTiesTable.stage, "regular")));
+    return { ...e, teamCount: teamCount?.count ?? 0, weekCount: weeks?.count ?? 0 };
+  }));
+  res.json(out);
+});
+
+router.get("/mlp-events/:id", async (req, res): Promise<void> => {
+  const event = await loadEvent(param(req, "id"), res);
+  if (!event) return;
+  const [club] = await db.select({ slug: clubsTable.slug, name: clubsTable.name, status: clubsTable.status })
+    .from(clubsTable).where(eq(clubsTable.id, event.clubId)).limit(1);
+  const player = await optionalPlayer(req);
+  const canManage = player ? await isClubAdmin(player, event.clubId) : false;
+  if (!canManage && (!event.isActive || club?.status !== "approved")) {
+    res.status(404).json({ error: "Event not found" });
+    return;
+  }
+  const teams = await eventTeams(event.id);
+  const ties = await eventTies(event.id);
+  const regular = ties.filter((t) => t.stage === "regular");
+  const myEmail = player?.email.toLowerCase();
+
+  res.json({
+    event,
+    club: club ? { slug: club.slug, name: club.name } : null,
+    canManage,
+    myTeamIds: myEmail ? teams.filter((t) => t.captainEmail === myEmail).map((t) => t.id) : [],
+    // Captain emails stay private; only club admins see them.
+    teams: teams.map((t) => ({
+      id: t.id, name: t.name, players: t.players, captainName: t.captainName,
+      ...(canManage ? { captainEmail: t.captainEmail } : {}),
+    })),
+    ties: ties.map((t) => ({ ...t, result: tieResult(t.scores ?? {}) })),
+    standings: computeTeamStandings(teams.map((t) => t.id), regular),
+    regularComplete: regular.length > 0 && regular.every((t) => t.winnerId),
+  });
+});
+
+// ── Club admin: events ────────────────────────────────────────────────────────
+
+router.post("/mlp-events", requireAuth, async (req, res): Promise<void> => {
+  const clubId = clean(req.body.clubId);
+  if (!clubId || !(await isClubAdmin((req as any).player, clubId))) { res.status(403).json({ error: "Not an admin of this club" }); return; }
+  const name = clean(req.body.name);
+  if (!name) { res.status(400).json({ error: "Name is required" }); return; }
+  const gamePoints = Number(req.body.gamePoints ?? 15);
+  if (!GAME_POINTS.includes(gamePoints)) { res.status(400).json({ error: "Games are played to 15 or 21" }); return; }
+  if (req.body.firstDate && !isDate(req.body.firstDate)) { res.status(400).json({ error: "Invalid date" }); return; }
+  const [event] = await db.insert(mlpEventsTable).values({
+    clubId, name, gamePoints, firstDate: req.body.firstDate || null,
+    description: clean(req.body.description), location: clean(req.body.location), startTime: clean(req.body.startTime),
+  }).returning();
+  res.status(201).json(event);
+});
+
+router.patch("/mlp-events/:id", requireAuth, async (req, res): Promise<void> => {
+  const event = await loadManagedEvent(req, res, param(req, "id"));
+  if (!event) return;
+  const b = req.body;
+  const updates: Partial<typeof mlpEventsTable.$inferInsert> = {};
+  if (b.name !== undefined) {
+    if (!clean(b.name)) { res.status(400).json({ error: "Name cannot be empty" }); return; }
+    updates.name = clean(b.name)!;
+  }
+  if (b.description !== undefined) updates.description = clean(b.description);
+  if (b.location !== undefined) updates.location = clean(b.location);
+  if (b.startTime !== undefined) updates.startTime = clean(b.startTime);
+  if (b.isActive !== undefined) updates.isActive = !!b.isActive;
+  if (b.gamePoints !== undefined) {
+    if (!GAME_POINTS.includes(Number(b.gamePoints))) { res.status(400).json({ error: "Games are played to 15 or 21" }); return; }
+    updates.gamePoints = Number(b.gamePoints);
+  }
+  if (b.firstDate !== undefined) {
+    if (b.firstDate && !isDate(b.firstDate)) { res.status(400).json({ error: "Invalid date" }); return; }
+    updates.firstDate = b.firstDate || null;
+  }
+  if (Object.keys(updates).length === 0) { res.json(event); return; }
+  const [updated] = await db.update(mlpEventsTable).set(updates).where(eq(mlpEventsTable.id, event.id)).returning();
+  res.json(updated);
+});
+
+router.delete("/mlp-events/:id", requireAuth, async (req, res): Promise<void> => {
+  const event = await loadManagedEvent(req, res, param(req, "id"));
+  if (!event) return;
+  await db.delete(mlpEventsTable).where(eq(mlpEventsTable.id, event.id));
+  res.json({ success: true });
+});
+
+// ── Club admin: teams ─────────────────────────────────────────────────────────
+
+router.post("/mlp-events/:id/teams", requireAuth, async (req, res): Promise<void> => {
+  const event = await loadManagedEvent(req, res, param(req, "id"));
+  if (!event) return;
+  const [anyTie] = await db.select({ id: mlpTiesTable.id }).from(mlpTiesTable).where(eq(mlpTiesTable.eventId, event.id)).limit(1);
+  if (anyTie) { res.status(409).json({ error: "The schedule is already made. Reset it in Settings to add a team." }); return; }
+  const parsed = teamInput(req.body);
+  if ("error" in parsed) { res.status(400).json({ error: parsed.error }); return; }
+  const [team] = await db.insert(mlpTeamsTable).values({ eventId: event.id, ...parsed.values }).returning();
+  res.status(201).json(team);
+});
+
+async function loadManagedTeam(req: Request, res: Response) {
+  const [team] = await db.select().from(mlpTeamsTable).where(eq(mlpTeamsTable.id, param(req, "teamId"))).limit(1);
+  if (!team) { res.status(404).json({ error: "Team not found" }); return null; }
+  const event = await loadManagedEvent(req, res, team.eventId);
+  return event ? { team, event } : null;
+}
+
+router.patch("/mlp-teams/:teamId", requireAuth, async (req, res): Promise<void> => {
+  const ctx = await loadManagedTeam(req, res);
+  if (!ctx) return;
+  const parsed = teamInput(req.body);
+  if ("error" in parsed) { res.status(400).json({ error: parsed.error }); return; }
+  const [team] = await db.update(mlpTeamsTable).set(parsed.values).where(eq(mlpTeamsTable.id, ctx.team.id)).returning();
+  res.json(team);
+});
+
+router.delete("/mlp-teams/:teamId", requireAuth, async (req, res): Promise<void> => {
+  const ctx = await loadManagedTeam(req, res);
+  if (!ctx) return;
+  const [anyTie] = await db.select({ id: mlpTiesTable.id }).from(mlpTiesTable).where(eq(mlpTiesTable.eventId, ctx.event.id)).limit(1);
+  if (anyTie) { res.status(409).json({ error: "The schedule is already made. Reset it in Settings to remove a team." }); return; }
+  await db.delete(mlpTeamsTable).where(eq(mlpTeamsTable.id, ctx.team.id));
+  res.json({ success: true });
+});
+
+// ── Club admin: schedule and playoffs ─────────────────────────────────────────
+
+router.post("/mlp-events/:id/schedule", requireAuth, async (req, res): Promise<void> => {
+  const event = await loadManagedEvent(req, res, param(req, "id"));
+  if (!event) return;
+  const teams = await eventTeams(event.id);
+  if (teams.length < 2) { res.status(400).json({ error: "Add at least two teams first" }); return; }
+  const [anyTie] = await db.select({ id: mlpTiesTable.id }).from(mlpTiesTable).where(eq(mlpTiesTable.eventId, event.id)).limit(1);
+  if (anyTie) { res.status(409).json({ error: "The schedule already exists" }); return; }
+  const rounds = roundRobin(teams.map((t) => t.id));
+  const rows = rounds.flatMap((pairs, i) => pairs.map(([a, b]) => ({
+    eventId: event.id, stage: "regular", round: i + 1,
+    date: event.firstDate ? addDays(event.firstDate, 7 * i) : null, teamAId: a, teamBId: b,
+  })));
+  await db.insert(mlpTiesTable).values(rows);
+  res.status(201).json({ weeks: rounds.length });
+});
+
+router.delete("/mlp-events/:id/schedule", requireAuth, async (req, res): Promise<void> => {
+  const event = await loadManagedEvent(req, res, param(req, "id"));
+  if (!event) return;
+  await db.delete(mlpTiesTable).where(eq(mlpTiesTable.eventId, event.id));
+  res.json({ success: true });
+});
+
+// Move one week (or the playoff night) to another date.
+router.patch("/mlp-events/:id/round-date", requireAuth, async (req, res): Promise<void> => {
+  const event = await loadManagedEvent(req, res, param(req, "id"));
+  if (!event) return;
+  if (!isDate(req.body.date)) { res.status(400).json({ error: "Invalid date" }); return; }
+  const where = req.body.round === "playoffs"
+    ? and(eq(mlpTiesTable.eventId, event.id), ne(mlpTiesTable.stage, "regular"))
+    : and(eq(mlpTiesTable.eventId, event.id), eq(mlpTiesTable.stage, "regular"), eq(mlpTiesTable.round, Number(req.body.round) || 0));
+  await db.update(mlpTiesTable).set({ date: req.body.date }).where(where);
+  res.json({ success: true });
+});
+
+router.post("/mlp-events/:id/playoffs", requireAuth, async (req, res): Promise<void> => {
+  const event = await loadManagedEvent(req, res, param(req, "id"));
+  if (!event) return;
+  const teams = await eventTeams(event.id);
+  const ties = await eventTies(event.id);
+  const regular = ties.filter((t) => t.stage === "regular");
+  if (ties.some((t) => t.stage !== "regular")) { res.status(409).json({ error: "The playoffs are already set" }); return; }
+  if (regular.length === 0 || !regular.every((t) => t.winnerId)) {
+    res.status(400).json({ error: "Enter every regular-season result before starting the playoffs" });
+    return;
+  }
+  const ranked = computeTeamStandings(teams.map((t) => t.id), regular).map((s) => s.teamId);
+  const lastDate = regular.map((t) => t.date).filter(Boolean).sort().pop();
+  const date = isDate(req.body?.date) ? req.body.date : lastDate ? addDays(lastDate, 7) : null;
+  const base = { eventId: event.id, date };
+  if (ranked.length >= 4) {
+    await db.insert(mlpTiesTable).values([
+      { ...base, stage: "semi", round: 1, teamAId: ranked[0], teamBId: ranked[3] },
+      { ...base, stage: "semi", round: 2, teamAId: ranked[1], teamBId: ranked[2] },
+    ]);
+  } else {
+    await db.insert(mlpTiesTable).values({ ...base, stage: "final", round: 2, teamAId: ranked[0], teamBId: ranked[1] });
+  }
+  res.status(201).json({ success: true });
+});
+
+router.delete("/mlp-events/:id/playoffs", requireAuth, async (req, res): Promise<void> => {
+  const event = await loadManagedEvent(req, res, param(req, "id"));
+  if (!event) return;
+  await db.delete(mlpTiesTable).where(and(eq(mlpTiesTable.eventId, event.id), ne(mlpTiesTable.stage, "regular")));
+  res.json({ success: true });
+});
+
+// ── Scores: either captain or a club admin. One entry is final, no dispute step. ──
+
+router.put("/mlp-ties/:tieId/score", requireAuth, async (req, res): Promise<void> => {
+  const player = (req as any).player as Player;
+  const [tie] = await db.select().from(mlpTiesTable).where(eq(mlpTiesTable.id, param(req, "tieId"))).limit(1);
+  if (!tie) { res.status(404).json({ error: "Match not found" }); return; }
+  const event = await loadEvent(tie.eventId, res);
+  if (!event) return;
+
+  const admin = await isClubAdmin(player, event.clubId);
+  if (!admin) {
+    const sides = await db.select({ captainEmail: mlpTeamsTable.captainEmail }).from(mlpTeamsTable)
+      .where(inArray(mlpTeamsTable.id, [tie.teamAId, tie.teamBId]));
+    if (!sides.some((s) => s.captainEmail && s.captainEmail === player.email.toLowerCase())) {
+      res.status(403).json({ error: "Only the two captains or a club admin can enter this score" });
+      return;
+    }
+    if (tie.stage === "regular") {
+      const [playoff] = await db.select({ id: mlpTiesTable.id }).from(mlpTiesTable)
+        .where(and(eq(mlpTiesTable.eventId, event.id), ne(mlpTiesTable.stage, "regular"))).limit(1);
+      if (playoff) { res.status(409).json({ error: "The playoffs have started. Ask a club admin to correct this score." }); return; }
+    }
+  }
+
+  const parsed = cleanScores(req.body.scores);
+  if ("error" in parsed) { res.status(400).json({ error: parsed.error }); return; }
+  const result = tieResult(parsed.scores);
+  const winnerId = result.winner === "A" ? tie.teamAId : result.winner === "B" ? tie.teamBId : null;
+  const [updated] = await db.update(mlpTiesTable)
+    .set({ scores: parsed.scores, winnerId, updatedAt: new Date() })
+    .where(eq(mlpTiesTable.id, tie.id)).returning();
+  if (tie.stage === "semi") await syncPlayoffs(event.id);
+  res.json({ ...updated, result });
+});
+
+export default router;

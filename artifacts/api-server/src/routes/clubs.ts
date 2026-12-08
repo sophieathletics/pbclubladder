@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import express from "express";
-import { db, clubsTable, clubMembersTable, laddersTable, seasonsTable, teamsTable, playersTable, sessionLaddersTable } from "@workspace/db";
+import { db, clubsTable, clubMembersTable, laddersTable, seasonsTable, teamsTable, playersTable, sessionLaddersTable, mlpEventsTable } from "@workspace/db";
 import { eq, and, asc, sql, inArray } from "drizzle-orm";
 import { requireAuth, requireAdmin, isClubAdmin } from "../lib/auth";
 import { enrichLadder } from "./ladders";
@@ -31,8 +31,14 @@ router.get("/clubs", async (req, res): Promise<void> => {
     const [weeklyCount] = await db.select({ count: sql<number>`count(*)::int` })
       .from(sessionLaddersTable)
       .where(and(eq(sessionLaddersTable.clubId, club.id), eq(sessionLaddersTable.isActive, true)));
+    // Tolerates the MLP tables not existing yet, so the clubs list never breaks on a fresh database.
+    const [mlpCount] = await db.select({ count: sql<number>`count(*)::int` })
+      .from(mlpEventsTable)
+      .where(and(eq(mlpEventsTable.clubId, club.id), eq(mlpEventsTable.isActive, true)))
+      .catch(() => [{ count: 0 }]);
     const ladders = ladderCount?.count ?? 0;
-    return { ...publicClub(club), ladderCount: ladders, eventCount: ladders + (weeklyCount?.count ?? 0), memberCount: memberCount?.count ?? 0 };
+    const eventCount = ladders + (weeklyCount?.count ?? 0) + (mlpCount?.count ?? 0);
+    return { ...publicClub(club), ladderCount: ladders, eventCount, memberCount: memberCount?.count ?? 0 };
   }));
 
   res.json(enriched);

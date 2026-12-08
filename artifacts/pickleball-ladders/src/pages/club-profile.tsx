@@ -61,6 +61,16 @@ export default function ClubProfile() {
   });
   const visibleWeekly = (weeklyLadders ?? []).filter((l: any) => l.isActive);
 
+  const { data: mlpEvents } = useQuery<any[]>({
+    queryKey: ["mlp-events", slug, "public"],
+    queryFn: async () => {
+      const r = await fetch(API_BASE + `/api/mlp-events?club=${encodeURIComponent(slug)}`);
+      return r.ok ? r.json() : [];
+    },
+    enabled: !!slug,
+  });
+  const visibleMlp = (mlpEvents ?? []).filter((e: any) => e.isActive);
+
   const { data: me } = useGetCurrentPlayer({ query: { enabled: !!player, retry: false } });
   const canManage = (me as any)?.role === "admin" || myClubs?.some((m: any) => m.club?.slug === slug && m.role === "admin");
 
@@ -155,13 +165,44 @@ export default function ClubProfile() {
         </div>
 
         <h2 className="text-lg font-bold mb-3">Events</h2>
-        {visibleWeekly.length === 0 && (club.ladders?.length ?? 0) === 0 && (
+        {visibleWeekly.length === 0 && visibleMlp.length === 0 && (club.ladders?.length ?? 0) === 0 && (
           <Card>
             <CardContent className="p-8 text-center text-muted-foreground">
               No events open right now. Check back soon.
             </CardContent>
           </Card>
         )}
+        {visibleMlp.length > 0 && (
+          <div className="space-y-3 mb-3">
+            {visibleMlp.map((e: any) => (
+              <Card key={e.id} className="hover:border-primary/40 transition-colors">
+                <CardContent className="p-5 flex flex-col sm:flex-row sm:items-center gap-4">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="font-semibold">{e.name}</h3>
+                      <Badge className="text-[10px]">MLP league</Badge>
+                      <Badge variant="outline" className="text-[10px]">Games to {e.gamePoints}</Badge>
+                    </div>
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1.5 text-xs text-muted-foreground">
+                      <span className="flex items-center gap-1"><Users className="w-3.5 h-3.5" />{e.teamCount} {e.teamCount === 1 ? "team" : "teams"}</span>
+                      {e.firstDate && (
+                        <span className="flex items-center gap-1">
+                          <Calendar className="w-3.5 h-3.5" />
+                          {e.weekCount > 0 ? `${e.weekCount} weeks + playoffs from ` : "Starts "}{formatSessionDate(e.firstDate)}
+                          {e.startTime ? `, ${e.startTime}` : ""}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <Button asChild variant="outline" size="sm" className="shrink-0" data-testid={`btn-event-mlp-${e.id}`}>
+                    <Link href={`/mlp/${e.id}`}>Schedule & scores <ArrowRight className="w-3.5 h-3.5 ml-1" /></Link>
+                  </Button>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )}
+
         {visibleWeekly.length > 0 && (
           <>
             <div className="space-y-3 mb-3">

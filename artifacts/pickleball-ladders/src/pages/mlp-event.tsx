@@ -1,0 +1,624 @@
+import { useMemo, useState } from "react";
+import { useParams, Link, useLocation } from "wouter";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { MainLayout } from "@/components/layout/main-layout";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/lib/auth-context";
+import { apiFetch } from "@/lib/api-base";
+import { formatSessionDate } from "@/lib/session-ladder-labels";
+import { CalendarDays, MapPin, Clock, Trophy, Pencil, Trash2, Star } from "lucide-react";
+
+type View = any;
+type GameKey = "wd" | "md" | "mx1" | "mx2" | "db";
+const GAMES: { key: GameKey; label: string }[] = [
+  { key: "wd", label: "Women's doubles" },
+  { key: "md", label: "Men's doubles" },
+  { key: "mx1", label: "Mixed 1" },
+  { key: "mx2", label: "Mixed 2" },
+];
+const STAGE_LABEL: Record<string, string> = { semi: "Semi-final", final: "Final", bronze: "Bronze match" };
+
+function useActions(id: string) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  return async (fn: () => Promise<unknown>, success?: string) => {
+    try {
+      await fn();
+      if (success) toast({ title: success });
+      await qc.invalidateQueries({ queryKey: ["mlp-event", id] });
+      return true;
+    } catch (err: any) {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+      return false;
+    }
+  };
+}
+
+export default function MlpEventPage() {
+  const { id } = useParams<{ id: string }>();
+  const { token } = useAuth();
+  const { data, isLoading, error } = useQuery<View>({
+    queryKey: ["mlp-event", id, !!token],
+    queryFn: () => apiFetch(`/api/mlp-events/${id}`),
+    enabled: !!id,
+    refetchInterval: 30_000,
+  });
+
+  if (isLoading) {
+    return <MainLayout><div className="max-w-3xl mx-auto py-8 px-4 space-y-4"><Skeleton className="h-20 w-full" /><Skeleton className="h-64 w-full" /></div></MainLayout>;
+  }
+  if (error || !data) {
+    return (
+      <MainLayout>
+        <div className="max-w-3xl mx-auto py-16 px-4 text-center">
+          <p className="text-muted-foreground">League not found.</p>
+          <Button asChild className="mt-4" variant="outline"><Link href="/clubs">Browse Clubs</Link></Button>
+        </div>
+      </MainLayout>
+    );
+  }
+  return <MainLayout><EventView data={data} /></MainLayout>;
+}
+
+function EventView({ data }: { data: View }) {
+  const { event, club, canManage, myTeamIds, teams, ties, standings, regularComplete } = data;
+  const run = useActions(event.id);
+  const nameOf = useMemo(() => new Map<string, string>(teams.map((t: any) => [t.id, t.name])), [teams]);
+  const regular = ties.filter((t: any) => t.stage === "regular");
+  const playoffs = ties.filter((t: any) => t.stage !== "regular");
+  const weeks = Array.from(new Set<number>(regular.map((t: any) => t.round))).sort((a, b) => a - b);
+  const final = playoffs.find((t: any) => t.stage === "final");
+  const bronze = playoffs.find((t: any) => t.stage === "bronze");
+  const loserOf = (t: any) => (t.winnerId === t.teamAId ? t.teamBId : t.teamAId);
+  const myTeams: string[] = myTeamIds ?? [];
+  const myNext = ties.find((t: any) => !t.winnerId && (myTeams.includes(t.teamAId) || myTeams.includes(t.teamBId)));
+
+  return (
+    <div className="max-w-3xl mx-auto py-6 px-4">
+      <div className="mb-5">
+        {club && <Link href={`/clubs/${club.slug}`} className="text-xs text-muted-foreground hover:text-primary">{club.name}</Link>}
+        <h1 className="text-2xl sm:text-3xl font-black">{event.name}</h1>
+        <div className="flex flex-wrap gap-2 mt-2">
+          <Badge>MLP league</Badge>
+          <Badge variant="outline">Rally scoring to {event.gamePoints}</Badge>
+          <Badge variant="outline">{teams.length} {teams.length === 1 ? "team" : "teams"}</Badge>
+          {!event.isActive && <Badge variant="secondary">Hidden from players</Badge>}
+        </div>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-sm text-muted-foreground">
+          {event.firstDate && <span className="flex items-center gap-1"><CalendarDays className="w-3.5 h-3.5" />Starts {formatSessionDate(event.firstDate)}</span>}
+          {event.startTime && <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" />{event.startTime}</span>}
+          {event.location && <span className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />{event.location}</span>}
+        </div>
+        {event.description && <p className="text-sm text-muted-foreground mt-2">{event.description}</p>}
+      </div>
+
+      {final?.winnerId && (
+        <Card className="mb-5 border-primary/40 bg-primary/5">
+          <CardContent className="p-4 flex items-center gap-3">
+            <Trophy className="w-8 h-8 text-primary shrink-0" />
+            <div>
+              <p className="text-xs uppercase tracking-wide text-muted-foreground">Champions</p>
+              <p className="text-xl font-black">{nameOf.get(final.winnerId)}</p>
+              <p className="text-sm text-muted-foreground">
+                Runner-up: {nameOf.get(loserOf(final))}
+                {bronze?.winnerId && ` · Third: ${nameOf.get(bronze.winnerId)}`}
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {myTeams.length > 0 && (
+        <div className="mb-5 rounded-xl bg-primary text-primary-foreground p-4" data-testid="mlp-captain-banner">
+          <p className="text-xs uppercase tracking-wide opacity-80">You are captain of {myTeams.map((id) => nameOf.get(id)).join(", ")}</p>
+          {myNext ? (
+            <p className="text-lg font-bold mt-0.5">
+              Next: {nameOf.get(myNext.teamAId)} vs {nameOf.get(myNext.teamBId)}
+              {myNext.date && ` · ${formatSessionDate(myNext.date)}`}
+            </p>
+          ) : (
+            <p className="text-lg font-bold mt-0.5">No match waiting for a score.</p>
+          )}
+          <p className="text-sm opacity-90 mt-1">Enter the scores on your match below once you've played. One entry is enough for both teams.</p>
+        </div>
+      )}
+
+      <Tabs defaultValue="schedule">
+        <TabsList className="mb-4 flex-wrap h-auto">
+          <TabsTrigger value="schedule">Schedule</TabsTrigger>
+          <TabsTrigger value="standings">Standings</TabsTrigger>
+          <TabsTrigger value="teams">Teams ({teams.length})</TabsTrigger>
+          {canManage && <TabsTrigger value="settings">Settings</TabsTrigger>}
+        </TabsList>
+
+        <TabsContent value="schedule" className="space-y-5">
+          {canManage && regular.length === 0 && (
+            <Card className="border-primary/30">
+              <CardContent className="p-4 space-y-2">
+                <p className="font-semibold text-sm">Set up the league</p>
+                <p className="text-sm text-muted-foreground">
+                  1. Add every team in the Teams tab ({teams.length} so far). 2. Create the schedule: each team plays every other team once, one match a week.
+                </p>
+                <Button
+                  disabled={teams.length < 2}
+                  onClick={() => run(() => apiFetch(`/api/mlp-events/${event.id}/schedule`, { method: "POST" }), "Schedule created")}
+                  data-testid="btn-mlp-create-schedule"
+                >
+                  Create the schedule
+                </Button>
+                {teams.length >= 2 && (
+                  <p className="text-xs text-muted-foreground">
+                    {teams.length} teams: {teams.length % 2 === 0 ? teams.length - 1 : teams.length} weeks, then playoff night.
+                    {teams.length % 2 === 1 && " One team rests each week."}
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+          )}
+          {!canManage && regular.length === 0 && (
+            <Card><CardContent className="p-8 text-center text-muted-foreground">The schedule will appear here once the teams are set.</CardContent></Card>
+          )}
+
+          {canManage && regularComplete && playoffs.length === 0 && (
+            <Card className="border-primary/30">
+              <CardContent className="p-4 space-y-2">
+                <p className="font-semibold text-sm">The regular season is complete</p>
+                <p className="text-sm text-muted-foreground">
+                  {teams.length >= 4
+                    ? "Start the playoffs: 1st plays 4th and 2nd plays 3rd, then the final and the bronze match."
+                    : "Start the playoffs: the top two teams play the final."}
+                </p>
+                <Button onClick={() => run(() => apiFetch(`/api/mlp-events/${event.id}/playoffs`, { method: "POST" }), "Playoffs set")} data-testid="btn-mlp-start-playoffs">
+                  Start the playoffs
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+
+          {playoffs.length > 0 && (
+            <section>
+              <WeekHeader title="Playoffs" date={playoffs[0].date} canManage={canManage}
+                onDate={(date) => run(() => apiFetch(`/api/mlp-events/${event.id}/round-date`, { method: "PATCH", body: JSON.stringify({ round: "playoffs", date }) }))} />
+              <div className="space-y-3">
+                {["final", "bronze", "semi"].flatMap((stage) => playoffs.filter((t: any) => t.stage === stage).sort((a: any, b: any) => a.round - b.round)).map((t: any) => (
+                  <TieCard key={t.id} tie={t} label={STAGE_LABEL[t.stage]} nameOf={nameOf} canScore={canManage || myTeams.includes(t.teamAId) || myTeams.includes(t.teamBId)} run={run} myTeams={myTeams} />
+                ))}
+                {teams.length >= 4 && !final && (
+                  <p className="text-sm text-muted-foreground">The final and the bronze match appear once both semi-finals have a result.</p>
+                )}
+              </div>
+            </section>
+          )}
+
+          {weeks.map((w) => {
+            const weekTies = regular.filter((t: any) => t.round === w);
+            const playing = new Set(weekTies.flatMap((t: any) => [t.teamAId, t.teamBId]));
+            const resting = teams.filter((t: any) => !playing.has(t.id));
+            return (
+              <section key={w}>
+                <WeekHeader title={`Week ${w}`} date={weekTies[0]?.date} canManage={canManage}
+                  onDate={(date) => run(() => apiFetch(`/api/mlp-events/${event.id}/round-date`, { method: "PATCH", body: JSON.stringify({ round: w, date }) }))} />
+                <div className="space-y-3">
+                  {weekTies.map((t: any) => (
+                    <TieCard key={t.id} tie={t} nameOf={nameOf} run={run} myTeams={myTeams}
+                      canScore={canManage || (playoffs.length === 0 && (myTeams.includes(t.teamAId) || myTeams.includes(t.teamBId)))} />
+                  ))}
+                  {resting.length > 0 && <p className="text-sm text-muted-foreground">Resting this week: {resting.map((t: any) => t.name).join(", ")}</p>}
+                </div>
+              </section>
+            );
+          })}
+        </TabsContent>
+
+        <TabsContent value="standings">
+          <Card>
+            <CardContent className="p-0 overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-xs text-muted-foreground border-b">
+                    <th className="text-left font-medium p-3 w-8">#</th>
+                    <th className="text-left font-medium p-3">Team</th>
+                    <th className="font-medium p-3">Played</th>
+                    <th className="font-medium p-3">Matches won</th>
+                    <th className="font-medium p-3">Games won</th>
+                    <th className="font-medium p-3">Points won</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {standings.map((s: any, i: number) => (
+                    <tr key={s.teamId} className={`border-b last:border-0 ${myTeams.includes(s.teamId) ? "bg-primary/5" : ""}`}>
+                      <td className="p-3 font-bold">{i + 1}</td>
+                      <td className="p-3 font-medium">{nameOf.get(s.teamId)}</td>
+                      <td className="p-3 text-center">{s.played}</td>
+                      <td className="p-3 text-center font-semibold">{s.tiesWon}</td>
+                      <td className="p-3 text-center">{s.gamesWon}</td>
+                      <td className="p-3 text-center">{s.pointsFor}</td>
+                    </tr>
+                  ))}
+                  {standings.length === 0 && <tr><td colSpan={6} className="p-8 text-center text-muted-foreground">No teams yet.</td></tr>}
+                </tbody>
+              </table>
+            </CardContent>
+          </Card>
+          <p className="text-xs text-muted-foreground mt-2">
+            Ranked by matches won, then games won, then points won, over the regular season. Dreambreaker points are not counted.
+            {teams.length >= 4 ? " The top four go to the playoffs." : ""}
+          </p>
+        </TabsContent>
+
+        <TabsContent value="teams" className="space-y-3">
+          {teams.length === 0 && !canManage && <Card><CardContent className="p-8 text-center text-muted-foreground">No teams yet.</CardContent></Card>}
+          {teams.map((t: any) => (
+            <TeamCard key={t.id} team={t} canManage={canManage} locked={ties.length > 0} run={run} mine={myTeams.includes(t.id)} />
+          ))}
+          {canManage && (ties.length === 0 ? (
+            <Card className="border-primary/30">
+              <CardHeader className="pb-2"><CardTitle className="text-base">Add a team</CardTitle></CardHeader>
+              <CardContent>
+                <TeamForm submitLabel="Add team" onSubmit={(values) => run(() => apiFetch(`/api/mlp-events/${event.id}/teams`, { method: "POST", body: JSON.stringify(values) }), "Team added")} />
+              </CardContent>
+            </Card>
+          ) : (
+            <p className="text-xs text-muted-foreground">The schedule is made, so teams can no longer be added or removed. You can still edit names, players and captains.</p>
+          ))}
+        </TabsContent>
+
+        {canManage && (
+          <TabsContent value="settings">
+            <SettingsPanel event={event} club={club} hasSchedule={regular.length > 0} hasPlayoffs={playoffs.length > 0} run={run} />
+          </TabsContent>
+        )}
+      </Tabs>
+    </div>
+  );
+}
+
+function WeekHeader({ title, date, canManage, onDate }: { title: string; date?: string | null; canManage: boolean; onDate: (d: string) => void }) {
+  return (
+    <div className="flex items-center justify-between gap-3 mb-2 flex-wrap">
+      <h2 className="text-lg font-bold">
+        {title}
+        {date && <span className="text-sm font-normal text-muted-foreground ml-2">{formatSessionDate(date)}</span>}
+      </h2>
+      {canManage && (
+        <Input type="date" className="w-40 h-8 text-xs" value={date ?? ""} aria-label={`Date of ${title}`}
+          onChange={(e) => e.target.value && onDate(e.target.value)} />
+      )}
+    </div>
+  );
+}
+
+function TieCard({ tie, label, nameOf, canScore, run, myTeams }: {
+  tie: any; label?: string; nameOf: Map<string, string>; canScore: boolean; myTeams: string[];
+  run: (fn: () => Promise<unknown>, success?: string) => Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const scores = tie.scores ?? {};
+  const r = tie.result;
+  const started = r.played > 0;
+  const a = nameOf.get(tie.teamAId) ?? "Team", b = nameOf.get(tie.teamBId) ?? "Team";
+  const mine = myTeams.includes(tie.teamAId) || myTeams.includes(tie.teamBId);
+  const aWon = tie.winnerId === tie.teamAId, bWon = tie.winnerId === tie.teamBId;
+  const dbA = scores.db && scores.db[0] > scores.db[1] ? 1 : 0, dbB = scores.db && scores.db[1] > scores.db[0] ? 1 : 0;
+
+  return (
+    <Card className={mine ? "border-primary/40" : ""} data-testid={`mlp-tie-${tie.id}`}>
+      <CardContent className="p-4">
+        <div className="flex items-center gap-2 mb-2 flex-wrap">
+          {label && <Badge className="text-[10px]">{label}</Badge>}
+          {tie.winnerId ? <Badge variant="outline" className="text-[10px]">Final score</Badge>
+            : started ? <Badge variant="secondary" className="text-[10px]">In progress</Badge> : null}
+        </div>
+        <div className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 items-center">
+          <span className={`${aWon ? "font-bold" : "font-medium"} truncate`}>{a}{aWon && <Star className="inline w-3.5 h-3.5 ml-1 text-primary fill-primary" />}</span>
+          <span className={`text-lg tabular-nums ${aWon ? "font-black" : "font-semibold"}`}>{started ? r.gamesA + dbA : "–"}</span>
+          <span className={`${bWon ? "font-bold" : "font-medium"} truncate`}>{b}{bWon && <Star className="inline w-3.5 h-3.5 ml-1 text-primary fill-primary" />}</span>
+          <span className={`text-lg tabular-nums ${bWon ? "font-black" : "font-semibold"}`}>{started ? r.gamesB + dbB : "–"}</span>
+        </div>
+
+        {editing ? (
+          <ScoreForm tie={tie} a={a} b={b}
+            onCancel={() => setEditing(false)}
+            onSave={async (next) => {
+              if (await run(() => apiFetch(`/api/mlp-ties/${tie.id}/score`, { method: "PUT", body: JSON.stringify({ scores: next }) }), "Score saved")) setEditing(false);
+            }} />
+        ) : (
+          <>
+            {started && (
+              <div className="mt-3 pt-3 border-t grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                {[...GAMES, { key: "db" as GameKey, label: "Dreambreaker" }].filter((g) => scores[g.key]).map((g) => (
+                  <div key={g.key} className="contents">
+                    <span>{g.label}</span>
+                    <span className="tabular-nums text-foreground">{scores[g.key][0]} – {scores[g.key][1]}</span>
+                  </div>
+                ))}
+                {r.needsDreambreaker && !scores.db && <span className="col-span-2 text-amber-700">2-2: waiting for the dreambreaker score.</span>}
+              </div>
+            )}
+            {canScore && (
+              <Button size="sm" variant={tie.winnerId ? "ghost" : "default"} className="mt-3" onClick={() => setEditing(true)} data-testid={`btn-mlp-score-${tie.id}`}>
+                {tie.winnerId ? <><Pencil className="w-3.5 h-3.5 mr-1" /> Correct the score</> : started ? "Continue the scoresheet" : "Enter scores"}
+              </Button>
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function ScoreForm({ tie, a, b, onSave, onCancel }: { tie: any; a: string; b: string; onSave: (s: any) => void; onCancel: () => void }) {
+  const init: Record<string, [string, string]> = {};
+  for (const k of ["wd", "md", "mx1", "mx2", "db"]) {
+    const g = tie.scores?.[k];
+    init[k] = g ? [String(g[0]), String(g[1])] : ["", ""];
+  }
+  const [vals, setVals] = useState(init);
+  const set = (k: string, side: 0 | 1, v: string) =>
+    setVals((cur) => ({ ...cur, [k]: side === 0 ? [v.replace(/\D/g, ""), cur[k][1]] : [cur[k][0], v.replace(/\D/g, "")] }));
+  const filled = (k: string) => vals[k][0] !== "" && vals[k][1] !== "";
+  const half = (k: string) => (vals[k][0] !== "") !== (vals[k][1] !== "");
+  const level = (k: string) => filled(k) && vals[k][0] === vals[k][1];
+  const winsA = GAMES.filter((g) => filled(g.key) && Number(vals[g.key][0]) > Number(vals[g.key][1])).length;
+  const winsB = GAMES.filter((g) => filled(g.key) && Number(vals[g.key][1]) > Number(vals[g.key][0])).length;
+  const needsDb = winsA === 2 && winsB === 2;
+  const keys = needsDb ? ["wd", "md", "mx1", "mx2", "db"] : ["wd", "md", "mx1", "mx2"];
+  const problem = keys.some(half) ? "Fill in both scores of each game you enter." : keys.some(level) ? "A game cannot end level." : null;
+
+  const submit = () => {
+    const out: any = {};
+    for (const k of keys) out[k] = filled(k) ? [Number(vals[k][0]), Number(vals[k][1])] : null;
+    onSave(out);
+  };
+  const row = (k: string, label: string) => (
+    <div key={k} className="grid grid-cols-[1fr_3.5rem_3.5rem] gap-2 items-center">
+      <span className="text-sm">{label}</span>
+      <Input inputMode="numeric" maxLength={2} className="h-10 text-center px-1" value={vals[k][0]} onChange={(e) => set(k, 0, e.target.value)} aria-label={`${label}, ${a}`} data-testid={`mlp-score-${k}-a`} />
+      <Input inputMode="numeric" maxLength={2} className="h-10 text-center px-1" value={vals[k][1]} onChange={(e) => set(k, 1, e.target.value)} aria-label={`${label}, ${b}`} data-testid={`mlp-score-${k}-b`} />
+    </div>
+  );
+
+  return (
+    <div className="mt-3 pt-3 border-t space-y-2">
+      <div className="grid grid-cols-[1fr_3.5rem_3.5rem] gap-2 text-[11px] text-muted-foreground">
+        <span />
+        <span className="text-center truncate" title={a}>{a}</span>
+        <span className="text-center truncate" title={b}>{b}</span>
+      </div>
+      {GAMES.map((g) => row(g.key, g.label))}
+      {needsDb && (
+        <>
+          <p className="text-sm font-medium text-amber-700 pt-1">It's 2-2: enter the singles dreambreaker.</p>
+          {row("db", "Dreambreaker")}
+        </>
+      )}
+      {problem && <p className="text-xs text-destructive">{problem}</p>}
+      <div className="flex gap-2 pt-1">
+        <Button size="sm" onClick={submit} disabled={!!problem} data-testid="btn-mlp-save-score">Save</Button>
+        <Button size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
+      </div>
+      <p className="text-xs text-muted-foreground">You can save part of the scoresheet and finish it later. The saved score is final for both teams.</p>
+    </div>
+  );
+}
+
+function TeamForm({ team, submitLabel, onSubmit, onCancel }: {
+  team?: any; submitLabel: string; onCancel?: () => void;
+  onSubmit: (v: { name: string; captainName: string; captainEmail: string; players: string[] }) => Promise<boolean>;
+}) {
+  const blank = { name: "", captainName: "", captainEmail: "", players: "" };
+  const [f, setF] = useState(team ? { name: team.name, captainName: team.captainName ?? "", captainEmail: team.captainEmail ?? "", players: (team.players ?? []).join("\n") } : blank);
+  const set = (k: keyof typeof blank) => (v: string) => setF((cur) => ({ ...cur, [k]: v }));
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const ok = await onSubmit({ name: f.name, captainName: f.captainName, captainEmail: f.captainEmail, players: f.players.split("\n").map((p) => p.trim()).filter(Boolean) });
+        if (ok && !team) setF(blank);
+      }}
+    >
+      <div>
+        <Label className="text-xs">Team name</Label>
+        <Input className="mt-1" value={f.name} onChange={(e) => set("name")(e.target.value)} placeholder="e.g. The Dinkers" data-testid="input-mlp-team-name" />
+      </div>
+      <div className="grid sm:grid-cols-2 gap-3">
+        <div>
+          <Label className="text-xs">Captain's name</Label>
+          <Input className="mt-1" value={f.captainName} onChange={(e) => set("captainName")(e.target.value)} />
+        </div>
+        <div>
+          <Label className="text-xs">Captain's email</Label>
+          <Input type="email" className="mt-1" value={f.captainEmail} onChange={(e) => set("captainEmail")(e.target.value)} placeholder="Used to let them enter scores" data-testid="input-mlp-team-email" />
+        </div>
+      </div>
+      <div>
+        <Label className="text-xs">Players, one per line</Label>
+        <Textarea className="mt-1" rows={4} value={f.players} onChange={(e) => set("players")(e.target.value)} placeholder={"Two women and two men at least\nOne name per line"} />
+      </div>
+      <p className="text-xs text-muted-foreground">
+        The captain enters scores by logging in with an account that uses this email. If they have no account yet, they register with that same email.
+      </p>
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={!f.name.trim()} data-testid="btn-mlp-save-team">{submitLabel}</Button>
+        {onCancel && <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>}
+      </div>
+    </form>
+  );
+}
+
+function TeamCard({ team, canManage, locked, run, mine }: {
+  team: any; canManage: boolean; locked: boolean; mine: boolean;
+  run: (fn: () => Promise<unknown>, success?: string) => Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState(false);
+  return (
+    <Card className={mine ? "border-primary/40" : ""}>
+      <CardContent className="p-4">
+        {editing ? (
+          <TeamForm team={team} submitLabel="Save" onCancel={() => setEditing(false)}
+            onSubmit={async (values) => {
+              const ok = await run(() => apiFetch(`/api/mlp-teams/${team.id}`, { method: "PATCH", body: JSON.stringify(values) }), "Team saved");
+              if (ok) setEditing(false);
+              return ok;
+            }} />
+        ) : (
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="font-semibold">{team.name}</p>
+              <p className="text-sm text-muted-foreground">
+                {team.captainName ? `Captain: ${team.captainName}` : "No captain yet"}
+                {canManage && team.captainEmail && ` · ${team.captainEmail}`}
+              </p>
+              {team.players?.length > 0 && <p className="text-sm mt-1">{team.players.join(", ")}</p>}
+              {canManage && !team.captainEmail && <p className="text-xs text-amber-700 mt-1">Add the captain's email so they can enter scores.</p>}
+            </div>
+            {canManage && (
+              <div className="flex gap-1 shrink-0">
+                <Button size="icon" variant="ghost" aria-label={`Edit ${team.name}`} onClick={() => setEditing(true)}><Pencil className="w-4 h-4" /></Button>
+                {!locked && (
+                  <Button size="icon" variant="ghost" className="text-destructive hover:text-destructive" aria-label={`Remove ${team.name}`}
+                    onClick={() => { if (window.confirm(`Remove ${team.name}?`)) run(() => apiFetch(`/api/mlp-teams/${team.id}`, { method: "DELETE" }), "Team removed"); }}>
+                    <Trash2 className="w-4 h-4" />
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function Confirm({ trigger, title, text, action, onConfirm }: { trigger: React.ReactNode; title: string; text: string; action: string; onConfirm: () => void }) {
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{text}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={onConfirm}>{action}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+function SettingsPanel({ event, club, hasSchedule, hasPlayoffs, run }: {
+  event: any; club: any; hasSchedule: boolean; hasPlayoffs: boolean;
+  run: (fn: () => Promise<unknown>, success?: string) => Promise<boolean>;
+}) {
+  const [, setLocation] = useLocation();
+  const [f, setF] = useState({
+    name: event.name, description: event.description ?? "", location: event.location ?? "", startTime: event.startTime ?? "",
+    gamePoints: String(event.gamePoints), firstDate: event.firstDate ?? "",
+  });
+  const set = (k: keyof typeof f) => (v: string) => setF((cur) => ({ ...cur, [k]: v }));
+  const patch = (body: any, msg: string) => run(() => apiFetch(`/api/mlp-events/${event.id}`, { method: "PATCH", body: JSON.stringify(body) }), msg);
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-base">League details</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <div>
+            <Label className="text-xs">Name</Label>
+            <Input className="mt-1" value={f.name} onChange={(e) => set("name")(e.target.value)} />
+          </div>
+          <div>
+            <Label className="text-xs">Description (optional)</Label>
+            <Textarea className="mt-1" rows={2} value={f.description} onChange={(e) => set("description")(e.target.value)} />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label className="text-xs">Games to (rally scoring)</Label>
+              <Select value={f.gamePoints} onValueChange={set("gamePoints")}>
+                <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="15">15</SelectItem><SelectItem value="21">21</SelectItem></SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label className="text-xs">First week</Label>
+              <Input type="date" className="mt-1" value={f.firstDate} disabled={hasSchedule} onChange={(e) => set("firstDate")(e.target.value)} />
+            </div>
+            <div>
+              <Label className="text-xs">Start time</Label>
+              <Input className="mt-1" value={f.startTime} onChange={(e) => set("startTime")(e.target.value)} />
+            </div>
+            <div>
+              <Label className="text-xs">Location</Label>
+              <Input className="mt-1" value={f.location} onChange={(e) => set("location")(e.target.value)} />
+            </div>
+          </div>
+          {hasSchedule && <p className="text-xs text-muted-foreground">Change a week's date directly on the Schedule tab.</p>}
+          <Button size="sm" disabled={!f.name.trim()} onClick={() => patch({ ...f, gamePoints: Number(f.gamePoints) }, "Saved")}>Save</Button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="p-4 space-y-3">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <p className="font-medium text-sm">{event.isActive ? "Visible to players" : "Hidden from players"}</p>
+              <p className="text-xs text-muted-foreground">A hidden league is only visible to club admins.</p>
+            </div>
+            <Button size="sm" variant="outline" onClick={() => patch({ isActive: !event.isActive }, event.isActive ? "League hidden" : "League visible")}>
+              {event.isActive ? "Hide" : "Show"}
+            </Button>
+          </div>
+          {hasPlayoffs && (
+            <div className="flex items-center justify-between gap-3 flex-wrap border-t pt-3">
+              <div>
+                <p className="font-medium text-sm">Reset the playoffs</p>
+                <p className="text-xs text-muted-foreground">Removes the playoff matches and their scores. The regular season stays.</p>
+              </div>
+              <Confirm title="Reset the playoffs?" text="The semi-finals, final and bronze match will be deleted with their scores." action="Reset playoffs"
+                onConfirm={() => run(() => apiFetch(`/api/mlp-events/${event.id}/playoffs`, { method: "DELETE" }), "Playoffs reset")}
+                trigger={<Button size="sm" variant="outline">Reset playoffs</Button>} />
+            </div>
+          )}
+          {hasSchedule && (
+            <div className="flex items-center justify-between gap-3 flex-wrap border-t pt-3">
+              <div>
+                <p className="font-medium text-sm">Reset the schedule</p>
+                <p className="text-xs text-muted-foreground">Deletes every match and score so you can change the teams and start again.</p>
+              </div>
+              <Confirm title="Reset the whole schedule?" text="Every match and every score in this league will be deleted. Teams are kept. This cannot be undone." action="Delete all matches"
+                onConfirm={() => run(() => apiFetch(`/api/mlp-events/${event.id}/schedule`, { method: "DELETE" }), "Schedule reset")}
+                trigger={<Button size="sm" variant="outline" className="text-destructive">Reset schedule</Button>} />
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-3 flex-wrap border-t pt-3">
+            <div>
+              <p className="font-medium text-sm">Delete this league</p>
+              <p className="text-xs text-muted-foreground">Removes the league with its teams, matches and scores.</p>
+            </div>
+            <Confirm title="Delete this league?" text="The league, its teams, matches and scores will be deleted. This cannot be undone." action="Delete league"
+              onConfirm={async () => {
+                if (await run(() => apiFetch(`/api/mlp-events/${event.id}`, { method: "DELETE" }), "League deleted")) setLocation(club ? `/clubs/${club.slug}/manage` : "/clubs");
+              }}
+              trigger={<Button size="sm" variant="destructive">Delete</Button>} />
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
