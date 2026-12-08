@@ -59,7 +59,7 @@ export function MainLayout({ children }: MainLayoutProps) {
       </main>
       <footer className="border-t mt-10 py-6 px-4 text-center text-sm text-muted-foreground space-y-2">
         <div>
-          Want to organize a ladder?{" "}
+          Any questions? Contact{" "}
           <a
             href="mailto:info@pbclubladder.com"
             className="text-primary font-medium hover:underline"

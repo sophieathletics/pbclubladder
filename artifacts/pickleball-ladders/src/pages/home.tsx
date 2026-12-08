@@ -84,7 +84,7 @@ export default function Home() {
         <section className="text-center py-12 md:py-20 px-4 flex flex-col items-center relative overflow-hidden rounded-3xl bg-gradient-to-b from-primary/10 to-transparent border border-primary/10">
           <div className="absolute top-0 w-full h-1 bg-gradient-to-r from-transparent via-primary to-transparent" />
           <h1 className="text-4xl md:text-6xl font-black tracking-tight text-foreground max-w-3xl mb-4">
-            Find your club. <span className="text-primary">Join the ladder.</span>
+            Find your club. <span className="text-primary">Join the ladder or the league.</span>
           </h1>
           <p className="text-lg md:text-xl text-muted-foreground max-w-2xl mb-8">
             Pick your club, sign up for one of its events, and start playing.
