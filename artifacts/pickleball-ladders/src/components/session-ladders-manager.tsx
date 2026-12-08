@@ -11,24 +11,19 @@ import { useToast } from "@/hooks/use-toast";
 import { CalendarDays, ArrowRight } from "lucide-react";
 import { apiFetch } from "@/lib/api-base";
 import { PARTNER_LABEL, COURT_LABEL, formatSessionDate } from "@/lib/session-ladder-labels";
+import { seasonDates } from "@/lib/mlp-labels";
+import { SkipDatesInput } from "@/components/skip-dates-input";
 
 const emptyForm = {
   name: "", location: "", startTime: "", partnerMode: "rotating", courtMode: "updown",
   courts: "4", gamePoints: "11", firstDate: "", weeks: "1",
 };
 
-function weeklyDates(firstDate: string, weeks: number): string[] {
-  const [y, m, d] = firstDate.split("-").map(Number);
-  return Array.from({ length: weeks }, (_, i) => {
-    const date = new Date(Date.UTC(y, m - 1, d + i * 7));
-    return date.toISOString().slice(0, 10);
-  });
-}
-
 export function SessionLaddersManager({ clubId, clubSlug }: { clubId: string; clubSlug: string }) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [form, setForm] = useState(emptyForm);
+  const [skipDates, setSkipDates] = useState<string[]>([]);
   const set = (k: keyof typeof emptyForm) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
 
   const { data: ladders } = useQuery<any[]>({
@@ -37,7 +32,7 @@ export function SessionLaddersManager({ clubId, clubSlug }: { clubId: string; cl
   });
 
   const weeks = Math.max(1, Math.min(52, parseInt(form.weeks, 10) || 1));
-  const dates = form.firstDate ? weeklyDates(form.firstDate, weeks) : [];
+  const dates = form.firstDate ? seasonDates(form.firstDate, weeks, skipDates).weeks : [];
 
   const create = useMutation({
     mutationFn: () => apiFetch("/api/session-ladders", {
@@ -51,6 +46,7 @@ export function SessionLaddersManager({ clubId, clubSlug }: { clubId: string; cl
     onSuccess: () => {
       toast({ title: "Weekly ladder created" });
       setForm(emptyForm);
+      setSkipDates([]);
       qc.invalidateQueries({ queryKey: ["session-ladders", clubSlug] });
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
@@ -143,6 +139,7 @@ export function SessionLaddersManager({ clubId, clubSlug }: { clubId: string; cl
               <Input type="number" min="1" max="99" className="mt-1" value={form.gamePoints} onChange={(e) => set("gamePoints")(e.target.value)} />
             </div>
           </div>
+          {weeks > 1 && <SkipDatesInput value={skipDates} onChange={setSkipDates} />}
           {dates.length > 1 && (
             <p className="text-xs text-muted-foreground">Sessions: {dates.map(formatSessionDate).join(", ")}. You can change dates later.</p>
           )}
