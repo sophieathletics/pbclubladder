@@ -9,6 +9,7 @@ import { Trophy, Users, MapPin, Calendar, DollarSign, ArrowRight, Check } from "
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
 import { useGetCurrentPlayer } from "@workspace/api-client-react";
+import { PARTNER_LABEL, COURT_LABEL, formatSessionDate } from "@/lib/session-ladder-labels";
 import { useToast } from "@/hooks/use-toast";
 
 function useClubProfile(slug: string) {
@@ -50,6 +51,15 @@ export default function ClubProfile() {
 
   const { data: club, isLoading, error } = useClubProfile(slug);
   const { data: myClubs } = useMyClubs();
+  const { data: weeklyLadders } = useQuery<any[]>({
+    queryKey: ["session-ladders", slug, "public"],
+    queryFn: async () => {
+      const r = await fetch(API_BASE + `/api/session-ladders?club=${encodeURIComponent(slug)}`);
+      return r.ok ? r.json() : [];
+    },
+    enabled: !!slug,
+  });
+  const visibleWeekly = (weeklyLadders ?? []).filter((l: any) => l.isActive);
 
   const { data: me } = useGetCurrentPlayer({ query: { enabled: !!player, retry: false } });
   const canManage = (me as any)?.role === "admin" || myClubs?.some((m: any) => m.club?.slug === slug && m.role === "admin");
@@ -144,8 +154,44 @@ export default function ClubProfile() {
           </div>
         </div>
 
+        {visibleWeekly.length > 0 && (
+          <>
+            <h2 className="text-lg font-bold mb-3">Weekly Ladders</h2>
+            <div className="space-y-3 mb-8">
+              {visibleWeekly.map((l: any) => (
+                <Card key={l.id} className="hover:border-primary/40 transition-colors">
+                  <CardContent className="p-5 flex flex-col sm:flex-row sm:items-center gap-4">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="font-semibold">{l.name}</h3>
+                        <Badge variant="outline" className="text-[10px]">{PARTNER_LABEL[l.partnerMode]}</Badge>
+                        <Badge variant="outline" className="text-[10px]">{COURT_LABEL[l.courtMode]}</Badge>
+                      </div>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1.5 text-xs text-muted-foreground">
+                        <span className="flex items-center gap-1"><Users className="w-3.5 h-3.5" />{l.entryCount} {l.partnerMode === "fixed" ? "pairs" : "players"}</span>
+                        {l.sessions.length > 0 && (
+                          <span className="flex items-center gap-1">
+                            <Calendar className="w-3.5 h-3.5" />
+                            {l.sessions.length === 1 ? formatSessionDate(l.sessions[0].date) : `${l.sessions.length} sessions from ${formatSessionDate(l.sessions[0].date)}`}
+                            {l.startTime ? `, ${l.startTime}` : ""}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <Button asChild variant="outline" size="sm" className="shrink-0">
+                      <Link href={`/weekly/${l.id}`}>
+                        {l.signupOpen ? "View & sign up" : "View"} <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                      </Link>
+                    </Button>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          </>
+        )}
+
         {/* Ladders */}
-        <h2 className="text-lg font-bold mb-3">Active Ladders</h2>
+        <h2 className="text-lg font-bold mb-3">Challenge Ladders</h2>
         {club.ladders?.length === 0 ? (
           <Card>
             <CardContent className="p-8 text-center text-muted-foreground">

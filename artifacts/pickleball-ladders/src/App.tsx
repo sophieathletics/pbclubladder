@@ -29,6 +29,7 @@ import Clubs from "@/pages/clubs";
 import ClubApply from "@/pages/club-apply";
 import ClubProfile from "@/pages/club-profile";
 import ClubManage from "@/pages/club-manage";
+import SessionLadderPage from "@/pages/session-ladder";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -61,6 +62,7 @@ function Router() {
       <Route path="/forgot-password" component={ForgotPassword} />
       <Route path="/reset-password" component={ResetPassword} />
       <Route path="/verify-email" component={VerifyEmail} />
+      <Route path="/weekly/:id" component={SessionLadderPage} />
       <Route path="/clubs/apply" component={ClubApply} />
       <Route path="/clubs/:slug/manage" component={ClubManage} />
       <Route path="/clubs/:slug" component={ClubProfile} />
