@@ -84,7 +84,9 @@ function EventView({ data }: { data: View }) {
   const bronze = playoffs.find((t: any) => t.stage === "bronze");
   const loserOf = (t: any) => (t.winnerId === t.teamAId ? t.teamBId : t.teamAId);
   const myTeams: string[] = myTeamIds ?? [];
-  const myNext = ties.find((t: any) => !t.winnerId && (myTeams.includes(t.teamAId) || myTeams.includes(t.teamBId)));
+  // Teams I play for (as captain or player); used for the banner and highlights.
+  const memberTeams: string[] = Array.from(new Set([...(data.myMemberTeamIds ?? []), ...myTeams]));
+  const myNext = ties.find((t: any) => !t.winnerId && (memberTeams.includes(t.teamAId) || memberTeams.includes(t.teamBId)));
 
   return (
     <div className="max-w-3xl mx-auto py-6 px-4">
@@ -121,18 +123,20 @@ function EventView({ data }: { data: View }) {
         </Card>
       )}
 
-      {myTeams.length > 0 && (
+      {memberTeams.length > 0 && (
         <div className="mb-5 rounded-xl bg-primary text-primary-foreground p-4" data-testid="mlp-captain-banner">
-          <p className="text-xs uppercase tracking-wide opacity-80">You are captain of {myTeams.map((id) => nameOf.get(id)).join(", ")}</p>
+          <p className="text-xs uppercase tracking-wide opacity-80">
+            {myTeams.length > 0 ? "You are captain of" : "You play for"} {memberTeams.map((id) => nameOf.get(id)).join(", ")}
+          </p>
           {myNext ? (
             <p className="text-lg font-bold mt-0.5">
               Next: {nameOf.get(myNext.teamAId)} vs {nameOf.get(myNext.teamBId)}
               {myNext.date && ` · ${formatSessionDate(myNext.date)}`}
             </p>
           ) : (
-            <p className="text-lg font-bold mt-0.5">No match waiting for a score.</p>
+            <p className="text-lg font-bold mt-0.5">{ties.length === 0 ? "The schedule is not out yet." : "No match left to play."}</p>
           )}
-          <p className="text-sm opacity-90 mt-1">Enter the scores on your match below once you've played. One entry is enough for both teams.</p>
+          {myTeams.length > 0 && <p className="text-sm opacity-90 mt-1">Enter the scores on your match below once you've played. One entry is enough for both teams.</p>}
         </div>
       )}
 
@@ -194,7 +198,7 @@ function EventView({ data }: { data: View }) {
                 onDate={(date) => run(() => apiFetch(`/api/mlp-events/${event.id}/round-date`, { method: "PATCH", body: JSON.stringify({ round: "playoffs", date }) }))} />
               <div className="space-y-3">
                 {["final", "bronze", "semi"].flatMap((stage) => playoffs.filter((t: any) => t.stage === stage).sort((a: any, b: any) => a.round - b.round)).map((t: any) => (
-                  <TieCard key={t.id} tie={t} label={STAGE_LABEL[t.stage]} nameOf={nameOf} canScore={canManage || myTeams.includes(t.teamAId) || myTeams.includes(t.teamBId)} run={run} myTeams={myTeams} />
+                  <TieCard key={t.id} tie={t} label={STAGE_LABEL[t.stage]} nameOf={nameOf} canScore={canManage || myTeams.includes(t.teamAId) || myTeams.includes(t.teamBId)} run={run} myTeams={memberTeams} />
                 ))}
                 {teams.length >= 4 && !final && (
                   <p className="text-sm text-muted-foreground">The final and the bronze match appear once both semi-finals have a result.</p>
@@ -213,7 +217,7 @@ function EventView({ data }: { data: View }) {
                   onDate={(date) => run(() => apiFetch(`/api/mlp-events/${event.id}/round-date`, { method: "PATCH", body: JSON.stringify({ round: w, date }) }))} />
                 <div className="space-y-3">
                   {weekTies.map((t: any) => (
-                    <TieCard key={t.id} tie={t} nameOf={nameOf} run={run} myTeams={myTeams}
+                    <TieCard key={t.id} tie={t} nameOf={nameOf} run={run} myTeams={memberTeams}
                       canScore={canManage || (playoffs.length === 0 && (myTeams.includes(t.teamAId) || myTeams.includes(t.teamBId)))} />
                   ))}
                   {resting.length > 0 && <p className="text-sm text-muted-foreground">Resting this week: {resting.map((t: any) => t.name).join(", ")}</p>}
@@ -239,7 +243,7 @@ function EventView({ data }: { data: View }) {
                 </thead>
                 <tbody>
                   {standings.map((s: any, i: number) => (
-                    <tr key={s.teamId} className={`border-b last:border-0 ${myTeams.includes(s.teamId) ? "bg-primary/5" : ""}`}>
+                    <tr key={s.teamId} className={`border-b last:border-0 ${memberTeams.includes(s.teamId) ? "bg-primary/5" : ""}`}>
                       <td className="p-3 font-bold">{i + 1}</td>
                       <td className="p-3 font-medium">{nameOf.get(s.teamId)}</td>
                       <td className="p-3 text-center">{s.played}</td>
@@ -262,7 +266,7 @@ function EventView({ data }: { data: View }) {
         <TabsContent value="teams" className="space-y-3">
           {teams.length === 0 && !canManage && <Card><CardContent className="p-8 text-center text-muted-foreground">No teams yet.</CardContent></Card>}
           {teams.map((t: any) => (
-            <TeamCard key={t.id} team={t} canManage={canManage} locked={ties.length > 0} run={run} mine={myTeams.includes(t.id)} />
+            <TeamCard key={t.id} team={t} canManage={canManage} locked={ties.length > 0} run={run} mine={memberTeams.includes(t.id)} />
           ))}
           {canManage && (ties.length === 0 ? (
             <Card className="border-primary/30">
@@ -415,45 +419,99 @@ function ScoreForm({ tie, a, b, onSave, onCancel }: { tie: any; a: string; b: st
   );
 }
 
+type Person = { firstName: string; lastName: string; gender: string; email: string };
+const blankPerson = (): Person => ({ firstName: "", lastName: "", gender: "", email: "" });
+const personEmpty = (p: Person) => !p.firstName.trim() && !p.lastName.trim() && !p.email.trim() && !p.gender;
+const personComplete = (p: Person, emailRequired: boolean) =>
+  !!p.firstName.trim() && !!p.lastName.trim() && !!p.gender && (!emailRequired || !!p.email.trim());
+
+function PersonRow({ value, onChange, label, emailRequired, testId }: {
+  value: Person; onChange: (p: Person) => void; label: string; emailRequired: boolean; testId: string;
+}) {
+  const set = (k: keyof Person) => (v: string) => onChange({ ...value, [k]: v });
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-[1fr_1fr_7rem_1.4fr] gap-2" data-testid={testId}>
+      <Input value={value.firstName} onChange={(e) => set("firstName")(e.target.value)} placeholder="First name" aria-label={`${label}, first name`} />
+      <Input value={value.lastName} onChange={(e) => set("lastName")(e.target.value)} placeholder="Last name" aria-label={`${label}, last name`} />
+      <Select value={value.gender} onValueChange={set("gender")}>
+        <SelectTrigger aria-label={`${label}, gender`}><SelectValue placeholder="Gender" /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="F">Woman</SelectItem>
+          <SelectItem value="M">Man</SelectItem>
+        </SelectContent>
+      </Select>
+      <Input type="email" value={value.email} onChange={(e) => set("email")(e.target.value)}
+        placeholder={emailRequired ? "Email" : "Email (optional)"} aria-label={`${label}, email`} />
+    </div>
+  );
+}
+
 function TeamForm({ team, submitLabel, onSubmit, onCancel }: {
   team?: any; submitLabel: string; onCancel?: () => void;
-  onSubmit: (v: { name: string; captainName: string; captainEmail: string; players: string[] }) => Promise<boolean>;
+  onSubmit: (v: { name: string; captain: Person; players: Person[] }) => Promise<boolean>;
 }) {
-  const blank = { name: "", captainName: "", captainEmail: "", players: "" };
-  const [f, setF] = useState(team ? { name: team.name, captainName: team.captainName ?? "", captainEmail: team.captainEmail ?? "", players: (team.players ?? []).join("\n") } : blank);
-  const set = (k: keyof typeof blank) => (v: string) => setF((cur) => ({ ...cur, [k]: v }));
+  const toPerson = (p: any): Person => ({ firstName: p.firstName ?? "", lastName: p.lastName ?? "", gender: p.gender ?? "", email: p.email ?? "" });
+  const existing: any[] = team?.players ?? [];
+  const initial = () => ({
+    name: team?.name ?? "",
+    captain: existing.find((p) => p.isCaptain) ? toPerson(existing.find((p) => p.isCaptain)) : blankPerson(),
+    players: team ? existing.filter((p) => !p.isCaptain).map(toPerson) : [blankPerson(), blankPerson(), blankPerson()],
+  });
+  const [f, setF] = useState(initial);
+  const others = f.players.filter((p) => !personEmpty(p));
+  const problem = !f.name.trim() ? "Give the team a name."
+    : !personComplete(f.captain, true) ? "The captain needs a first name, last name, gender and email."
+    : others.some((p) => !personComplete(p, false)) ? "Each player needs a first name, last name and gender."
+    : null;
+
   return (
     <form
       className="space-y-3"
       onSubmit={async (e) => {
         e.preventDefault();
-        const ok = await onSubmit({ name: f.name, captainName: f.captainName, captainEmail: f.captainEmail, players: f.players.split("\n").map((p) => p.trim()).filter(Boolean) });
-        if (ok && !team) setF(blank);
+        if (problem) return;
+        const ok = await onSubmit({ name: f.name, captain: f.captain, players: others });
+        if (ok && !team) setF(initial());
       }}
     >
       <div>
         <Label className="text-xs">Team name</Label>
-        <Input className="mt-1" value={f.name} onChange={(e) => set("name")(e.target.value)} placeholder="e.g. The Dinkers" data-testid="input-mlp-team-name" />
-      </div>
-      <div className="grid sm:grid-cols-2 gap-3">
-        <div>
-          <Label className="text-xs">Captain's name</Label>
-          <Input className="mt-1" value={f.captainName} onChange={(e) => set("captainName")(e.target.value)} />
-        </div>
-        <div>
-          <Label className="text-xs">Captain's email</Label>
-          <Input type="email" className="mt-1" value={f.captainEmail} onChange={(e) => set("captainEmail")(e.target.value)} placeholder="Used to let them enter scores" data-testid="input-mlp-team-email" />
-        </div>
+        <Input className="mt-1" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. The Dinkers" data-testid="input-mlp-team-name" />
       </div>
       <div>
-        <Label className="text-xs">Players, one per line</Label>
-        <Textarea className="mt-1" rows={4} value={f.players} onChange={(e) => set("players")(e.target.value)} placeholder={"Two women and two men at least\nOne name per line"} />
+        <Label className="text-xs">Captain</Label>
+        <div className="mt-1">
+          <PersonRow value={f.captain} onChange={(captain) => setF({ ...f, captain })} label="Captain" emailRequired testId="mlp-captain-row" />
+        </div>
+        <p className="text-xs text-muted-foreground mt-1">The captain enters the scores, logged in with this email.</p>
       </div>
-      <p className="text-xs text-muted-foreground">
-        The captain enters scores by logging in with an account that uses this email. If they have no account yet, they register with that same email.
-      </p>
+      <div>
+        <Label className="text-xs">Other players</Label>
+        <div className="mt-1 space-y-2">
+          {f.players.map((p, i) => (
+            <div key={i} className="flex gap-2 items-start">
+              <div className="flex-1">
+                <PersonRow value={p} label={`Player ${i + 2}`} emailRequired={false} testId={`mlp-player-row-${i}`}
+                  onChange={(next) => setF({ ...f, players: f.players.map((x, k) => (k === i ? next : x)) })} />
+              </div>
+              <Button type="button" size="icon" variant="ghost" aria-label={`Remove player ${i + 2}`}
+                onClick={() => setF({ ...f, players: f.players.filter((_, k) => k !== i) })}>
+                <Trash2 className="w-4 h-4" />
+              </Button>
+            </div>
+          ))}
+        </div>
+        <Button type="button" size="sm" variant="outline" className="mt-2" disabled={f.players.length >= 11}
+          onClick={() => setF({ ...f, players: [...f.players, blankPerson()] })} data-testid="btn-mlp-add-player">
+          Add a player
+        </Button>
+        <p className="text-xs text-muted-foreground mt-1">
+          With their email, a player who logs in sees their team and next match. Emails are only visible to club admins.
+        </p>
+      </div>
+      {problem && <p className="text-xs text-muted-foreground">{problem}</p>}
       <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={!f.name.trim()} data-testid="btn-mlp-save-team">{submitLabel}</Button>
+        <Button type="submit" size="sm" disabled={!!problem} data-testid="btn-mlp-save-team">{submitLabel}</Button>
         {onCancel && <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>}
       </div>
     </form>
@@ -479,12 +537,17 @@ function TeamCard({ team, canManage, locked, run, mine }: {
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="font-semibold">{team.name}</p>
-              <p className="text-sm text-muted-foreground">
-                {team.captainName ? `Captain: ${team.captainName}` : "No captain yet"}
-                {canManage && team.captainEmail && ` · ${team.captainEmail}`}
-              </p>
-              {team.players?.length > 0 && <p className="text-sm mt-1">{team.players.join(", ")}</p>}
-              {canManage && !team.captainEmail && <p className="text-xs text-amber-700 mt-1">Add the captain's email so they can enter scores.</p>}
+              <ul className="mt-1 space-y-0.5">
+                {(team.players ?? []).map((p: any, i: number) => (
+                  <li key={i} className="text-sm flex items-center gap-2 flex-wrap">
+                    <span>{p.firstName} {p.lastName}</span>
+                    <span className="text-xs text-muted-foreground">{p.gender === "M" ? "Man" : "Woman"}</span>
+                    {p.isCaptain && <Badge variant="outline" className="text-[10px]">Captain</Badge>}
+                    {canManage && p.email && <span className="text-xs text-muted-foreground">{p.email}</span>}
+                  </li>
+                ))}
+              </ul>
+              {canManage && !team.captainEmail && <p className="text-xs text-amber-700 mt-1">Add the captain's details so they can enter scores.</p>}
             </div>
             {canManage && (
               <div className="flex gap-1 shrink-0">

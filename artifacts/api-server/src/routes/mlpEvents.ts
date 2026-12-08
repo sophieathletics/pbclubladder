@@ -1,5 +1,5 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { db, clubsTable, playersTable, mlpEventsTable, mlpTeamsTable, mlpTiesTable } from "@workspace/db";
+import { db, clubsTable, playersTable, mlpEventsTable, mlpTeamsTable, mlpTiesTable, type MlpPlayer } from "@workspace/db";
 import { eq, and, asc, desc, inArray, ne, sql } from "drizzle-orm";
 import { requireAuth, isClubAdmin, parseToken } from "../lib/auth";
 import { tieResult, cleanScores, roundRobin, computeTeamStandings, addDays } from "../lib/mlpEngine";
@@ -46,15 +46,41 @@ const eventTeams = (eventId: string) =>
 const eventTies = (eventId: string) =>
   db.select().from(mlpTiesTable).where(eq(mlpTiesTable.eventId, eventId)).orderBy(asc(mlpTiesTable.round), asc(mlpTiesTable.updatedAt));
 
-function teamInput(body: any): { error: string } | { values: { name: string; players: string[]; captainName: string | null; captainEmail: string | null } } {
+const EMAIL_RE = /^\S+@\S+\.\S+$/;
+
+function personInput(raw: any, who: string, emailRequired: boolean): { error: string } | { person: MlpPlayer } {
+  const firstName = clean(raw?.firstName), lastName = clean(raw?.lastName);
+  const email = clean(raw?.email)?.toLowerCase() ?? null;
+  if (!firstName || !lastName) return { error: `${who}: first and last name are required` };
+  if (raw?.gender !== "F" && raw?.gender !== "M") return { error: `${who}: choose woman or man` };
+  if (emailRequired && !email) return { error: `${who}: email is required` };
+  if (email && !EMAIL_RE.test(email)) return { error: `${who}: the email doesn't look right` };
+  return { person: { firstName, lastName, gender: raw.gender, email } };
+}
+
+function teamInput(body: any): { error: string } | { values: { name: string; players: MlpPlayer[]; captainName: string; captainEmail: string } } {
   const name = clean(body.name);
   if (!name) return { error: "Team name is required" };
-  const players = Array.isArray(body.players)
-    ? body.players.map((p: unknown) => clean(p)).filter((p: string | null): p is string => !!p).slice(0, 12)
-    : [];
-  const captainEmail = clean(body.captainEmail)?.toLowerCase() ?? null;
-  if (captainEmail && !/^\S+@\S+\.\S+$/.test(captainEmail)) return { error: "The captain's email doesn't look right" };
-  return { values: { name, players, captainName: clean(body.captainName), captainEmail } };
+  const captain = personInput(body.captain, "Captain", true);
+  if ("error" in captain) return captain;
+  const players: MlpPlayer[] = [{ ...captain.person, isCaptain: true }];
+  const others = Array.isArray(body.players) ? body.players.slice(0, 11) : [];
+  for (let i = 0; i < others.length; i++) {
+    const p = personInput(others[i], `Player ${i + 2}`, false);
+    if ("error" in p) return p;
+    players.push(p.person);
+  }
+  const emails = players.map((p) => p.email).filter(Boolean);
+  if (new Set(emails).size !== emails.length) return { error: "Two players on this team have the same email" };
+  return { values: { name, players, captainName: `${captain.person.firstName} ${captain.person.lastName}`, captainEmail: captain.person.email! } };
+}
+
+// Older rows may hold plain names; always hand back the full shape.
+function teamPlayers(team: { players: unknown }): MlpPlayer[] {
+  const list = Array.isArray(team.players) ? team.players : [];
+  return list.map((p: any) => typeof p === "string"
+    ? { firstName: p, lastName: "", gender: "F" as const, email: null }
+    : { firstName: p.firstName ?? "", lastName: p.lastName ?? "", gender: p.gender === "M" ? "M" as const : "F" as const, email: p.email ?? null, isCaptain: !!p.isCaptain });
 }
 
 // Keeps the final and the bronze match in step with the semi-final results.
@@ -129,15 +155,36 @@ router.get("/mlp-events/:id", async (req, res): Promise<void> => {
     club: club ? { slug: club.slug, name: club.name } : null,
     canManage,
     myTeamIds: myEmail ? teams.filter((t) => t.captainEmail === myEmail).map((t) => t.id) : [],
-    // Captain emails stay private; only club admins see them.
+    // Teams I play for (captain included), matched on the email the club entered for me.
+    myMemberTeamIds: myEmail ? teams.filter((t) => teamPlayers(t).some((p) => p.email === myEmail)).map((t) => t.id) : [],
+    // Emails stay private; only club admins see them.
     teams: teams.map((t) => ({
-      id: t.id, name: t.name, players: t.players, captainName: t.captainName,
+      id: t.id, name: t.name, captainName: t.captainName,
+      players: teamPlayers(t).map((p) => (canManage ? p : { ...p, email: null })),
       ...(canManage ? { captainEmail: t.captainEmail } : {}),
     })),
     ties: ties.map((t) => ({ ...t, result: tieResult(t.scores ?? {}) })),
     standings: computeTeamStandings(teams.map((t) => t.id), regular),
     regularComplete: regular.length > 0 && regular.every((t) => t.winnerId),
   });
+});
+
+// Leagues where my email is on a team, so a player can find their league after logging in.
+router.get("/my-mlp-events", requireAuth, async (req, res): Promise<void> => {
+  const email = ((req as any).player as Player).email.toLowerCase();
+  const rows = await db.select({
+    id: mlpEventsTable.id, name: mlpEventsTable.name, firstDate: mlpEventsTable.firstDate,
+    teamName: mlpTeamsTable.name, captainEmail: mlpTeamsTable.captainEmail,
+    clubName: clubsTable.name, clubSlug: clubsTable.slug,
+  }).from(mlpTeamsTable)
+    .innerJoin(mlpEventsTable, eq(mlpTeamsTable.eventId, mlpEventsTable.id))
+    .innerJoin(clubsTable, eq(mlpEventsTable.clubId, clubsTable.id))
+    .where(and(
+      eq(mlpEventsTable.isActive, true), eq(clubsTable.status, "approved"),
+      sql`(${mlpTeamsTable.captainEmail} = ${email} or ${mlpTeamsTable.players} @> ${JSON.stringify([{ email }])}::jsonb)`,
+    ))
+    .orderBy(desc(mlpEventsTable.createdAt));
+  res.json(rows.map(({ captainEmail, ...r }) => ({ ...r, isCaptain: captainEmail === email })));
 });
 
 // ── Club admin: events ────────────────────────────────────────────────────────

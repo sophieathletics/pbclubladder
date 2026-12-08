@@ -17,12 +17,21 @@ export const mlpEventsTable = pgTable("mlp_events", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-// Teams are entered by the club admin. The captain is matched to an account by email.
+export interface MlpPlayer {
+  firstName: string;
+  lastName: string;
+  gender: "F" | "M";
+  email: string | null;
+  isCaptain?: boolean;
+}
+
+// Teams are entered by the club admin. Captain and players are matched to accounts by email.
+// The captain is also the first entry of `players`; captainName and captainEmail mirror it.
 export const mlpTeamsTable = pgTable("mlp_teams", {
   id: uuid("id").primaryKey().defaultRandom(),
   eventId: uuid("event_id").notNull().references(() => mlpEventsTable.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
-  players: jsonb("players").$type<string[]>().notNull().default([]),
+  players: jsonb("players").$type<MlpPlayer[]>().notNull().default([]),
   captainName: text("captain_name"),
   captainEmail: text("captain_email"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
