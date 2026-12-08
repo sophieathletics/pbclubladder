@@ -461,7 +461,7 @@ function TeamForm({ team, submitLabel, onSubmit, onCancel }: {
   const others = f.players.filter((p) => !personEmpty(p));
   const problem = !f.name.trim() ? "Give the team a name."
     : !personComplete(f.captain, true) ? "The captain needs a first name, last name, gender and email."
-    : others.some((p) => !personComplete(p, false)) ? "Each player needs a first name, last name and gender."
+    : others.some((p) => !personComplete(p, true)) ? "Each player needs a first name, last name, gender and email."
     : null;
 
   return (
@@ -491,7 +491,7 @@ function TeamForm({ team, submitLabel, onSubmit, onCancel }: {
           {f.players.map((p, i) => (
             <div key={i} className="flex gap-2 items-start">
               <div className="flex-1">
-                <PersonRow value={p} label={`Player ${i + 2}`} emailRequired={false} testId={`mlp-player-row-${i}`}
+                <PersonRow value={p} label={`Player ${i + 2}`} emailRequired testId={`mlp-player-row-${i}`}
                   onChange={(next) => setF({ ...f, players: f.players.map((x, k) => (k === i ? next : x)) })} />
               </div>
               <Button type="button" size="icon" variant="ghost" aria-label={`Remove player ${i + 2}`}
@@ -506,7 +506,7 @@ function TeamForm({ team, submitLabel, onSubmit, onCancel }: {
           Add a player
         </Button>
         <p className="text-xs text-muted-foreground mt-1">
-          With their email, a player who logs in sees their team and next match. Emails are only visible to club admins.
+          A player who logs in with this email sees their team and next match. Emails are only visible to club admins.
         </p>
       </div>
       {problem && <p className="text-xs text-muted-foreground">{problem}</p>}

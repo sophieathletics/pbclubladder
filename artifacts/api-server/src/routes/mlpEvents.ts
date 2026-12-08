@@ -66,7 +66,7 @@ function teamInput(body: any): { error: string } | { values: { name: string; pla
   const players: MlpPlayer[] = [{ ...captain.person, isCaptain: true }];
   const others = Array.isArray(body.players) ? body.players.slice(0, 11) : [];
   for (let i = 0; i < others.length; i++) {
-    const p = personInput(others[i], `Player ${i + 2}`, false);
+    const p = personInput(others[i], `Player ${i + 2}`, true);
     if ("error" in p) return p;
     players.push(p.person);
   }

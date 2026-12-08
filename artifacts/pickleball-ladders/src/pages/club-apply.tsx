@@ -90,7 +90,7 @@ export default function ClubApply() {
             <form onSubmit={handleSubmit} className="space-y-5">
               <div className="space-y-2">
                 <Label htmlFor="name">Club name *</Label>
-                <Input id="name" value={form.name} onChange={handleNameChange} placeholder="Flyte Pickleball Club" required />
+                <Input id="name" value={form.name} onChange={handleNameChange} placeholder="Riverside Pickleball Club" required />
               </div>
 
               <div className="space-y-2">
@@ -101,7 +101,7 @@ export default function ClubApply() {
                     id="slug"
                     value={form.slug}
                     onChange={e => setForm(f => ({ ...f, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "") }))}
-                    placeholder="flyte"
+                    placeholder="riverside"
                     required
                     className="flex-1"
                   />
@@ -112,7 +112,7 @@ export default function ClubApply() {
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-2">
                   <Label htmlFor="city">City</Label>
-                  <Input id="city" value={form.city} onChange={set("city")} placeholder="San Francisco" />
+                  <Input id="city" value={form.city} onChange={set("city")} placeholder="Springfield" />
                 </div>
                 <div className="space-y-2">
                   <Label>State</Label>
