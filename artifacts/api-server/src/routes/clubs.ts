@@ -1,8 +1,9 @@
 import { Router, type IRouter } from "express";
 import express from "express";
 import { db, clubsTable, clubMembersTable, laddersTable, seasonsTable, teamsTable, playersTable } from "@workspace/db";
-import { eq, and, asc, sql } from "drizzle-orm";
-import { requireAuth, requireAdmin } from "../lib/auth";
+import { eq, and, asc, sql, inArray } from "drizzle-orm";
+import { requireAuth, requireAdmin, isClubAdmin } from "../lib/auth";
+import { enrichLadder } from "./ladders";
 import { sendClubApplicationReceivedEmail, sendClubApprovedEmail, sendClubRejectedEmail } from "../lib/email";
 
 const router: IRouter = Router();
@@ -236,23 +237,73 @@ router.delete("/admin/clubs/:id", requireAdmin, async (req, res): Promise<void> 
   res.json({ success: true });
 });
 
-// ── Club admin: update their own club ────────────────────────────────────────
+// ── Club admin: manage their own club ────────────────────────────────────────
 
-router.patch("/club/me", requireAuth, express.json(), async (req, res): Promise<void> => {
-  const player = (req as any).player;
+async function loadManagedClub(req: any, res: any) {
+  const [club] = await db.select().from(clubsTable).where(eq(clubsTable.slug, req.params.slug)).limit(1);
+  if (!club) { res.status(404).json({ error: "Club not found" }); return null; }
+  if (!(await isClubAdmin(req.player, club.id))) { res.status(403).json({ error: "Not an admin of this club" }); return null; }
+  return club;
+}
 
-  const [membership] = await db.select({ clubId: clubMembersTable.clubId })
-    .from(clubMembersTable)
-    .where(and(eq(clubMembersTable.playerId, player.id), eq(clubMembersTable.role, "admin")))
-    .limit(1);
-  if (!membership) { res.status(403).json({ error: "Not a club admin" }); return; }
+router.get("/clubs/:slug/manage", requireAuth, async (req, res): Promise<void> => {
+  const club = await loadManagedClub(req, res);
+  if (!club) return;
 
+  const ladders = await db.select().from(laddersTable)
+    .where(eq(laddersTable.clubId, club.id)).orderBy(asc(laddersTable.name));
+  const enrichedLadders = await Promise.all(ladders.map(enrichLadder));
+
+  const members = await db.select({
+    id: playersTable.id, fullName: playersTable.fullName, email: playersTable.email,
+    role: clubMembersTable.role, joinedAt: clubMembersTable.joinedAt,
+  }).from(clubMembersTable)
+    .innerJoin(playersTable, eq(clubMembersTable.playerId, playersTable.id))
+    .where(eq(clubMembersTable.clubId, club.id))
+    .orderBy(asc(playersTable.fullName));
+
+  const seasonToLadder = new Map<string, string>();
+  for (const l of enrichedLadders) if (l.activeSeason) seasonToLadder.set(l.activeSeason.id, l.id);
+  const seasonIds = Array.from(seasonToLadder.keys());
+  const teamRows = seasonIds.length > 0
+    ? await db.select().from(teamsTable).where(inArray(teamsTable.seasonId, seasonIds)).orderBy(asc(teamsTable.teamName))
+    : [];
+  const playerIds = Array.from(new Set(teamRows.flatMap(t => [t.player1Id, t.player2Id])));
+  const teamPlayers = playerIds.length > 0
+    ? await db.select({ id: playersTable.id, fullName: playersTable.fullName, email: playersTable.email })
+        .from(playersTable).where(inArray(playersTable.id, playerIds))
+    : [];
+  const playerMap = new Map(teamPlayers.map(p => [p.id, p]));
+  const teams = teamRows.map(t => ({
+    id: t.id, ladderId: seasonToLadder.get(t.seasonId), teamName: t.teamName,
+    status: t.status, paymentStatus: t.paymentStatus,
+    player1: playerMap.get(t.player1Id) ?? null, player2: playerMap.get(t.player2Id) ?? null,
+  }));
+
+  res.json({ club, ladders: enrichedLadders, members, teams });
+});
+
+router.patch("/clubs/:slug/manage", requireAuth, express.json(), async (req, res): Promise<void> => {
+  const club = await loadManagedClub(req, res);
+  if (!club) return;
+
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
   const { name, description, city, state, logoUrl } = req.body;
-  const [updated] = await db.update(clubsTable)
-    .set({ name, description, city, state, logoUrl })
-    .where(eq(clubsTable.id, membership.clubId))
-    .returning();
-
+  const updates: Partial<typeof clubsTable.$inferInsert> = {};
+  if (name !== undefined) {
+    if (!text(name)) { res.status(400).json({ error: "Club name cannot be empty" }); return; }
+    updates.name = text(name)!;
+  }
+  if (description !== undefined) updates.description = text(description);
+  if (city !== undefined) updates.city = text(city);
+  if (state !== undefined) updates.state = text(state);
+  if (logoUrl !== undefined) {
+    const url = text(logoUrl);
+    if (url && !/^https:\/\//i.test(url)) { res.status(400).json({ error: "Logo must be an https:// link" }); return; }
+    updates.logoUrl = url;
+  }
+  if (Object.keys(updates).length === 0) { res.json(club); return; }
+  const [updated] = await db.update(clubsTable).set(updates).where(eq(clubsTable.id, club.id)).returning();
   res.json(updated);
 });
 

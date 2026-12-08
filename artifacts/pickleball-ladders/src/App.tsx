@@ -28,6 +28,7 @@ import Privacy from "@/pages/privacy";
 import Clubs from "@/pages/clubs";
 import ClubApply from "@/pages/club-apply";
 import ClubProfile from "@/pages/club-profile";
+import ClubManage from "@/pages/club-manage";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -61,6 +62,7 @@ function Router() {
       <Route path="/reset-password" component={ResetPassword} />
       <Route path="/verify-email" component={VerifyEmail} />
       <Route path="/clubs/apply" component={ClubApply} />
+      <Route path="/clubs/:slug/manage" component={ClubManage} />
       <Route path="/clubs/:slug" component={ClubProfile} />
       <Route path="/clubs" component={Clubs} />
       <Route path="/terms" component={Terms} />

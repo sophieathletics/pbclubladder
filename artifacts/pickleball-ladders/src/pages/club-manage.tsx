@@ -1,0 +1,242 @@
+import { useEffect, useState } from "react";
+import { useParams, Link } from "wouter";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { MainLayout } from "@/components/layout/main-layout";
+import { ProtectedRoute } from "@/components/layout/protected-route";
+import { LaddersManager } from "@/components/ladders-manager";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useToast } from "@/hooks/use-toast";
+import { Building2, ExternalLink } from "lucide-react";
+import { API_BASE, TOKEN_KEY } from "@/lib/api-base";
+import { US_STATES } from "@/lib/us-states";
+
+export default function ClubManage() {
+  return (
+    <ProtectedRoute>
+      <ClubManageContent />
+    </ProtectedRoute>
+  );
+}
+
+async function manageFetch(slug: string, init?: RequestInit) {
+  const r = await fetch(API_BASE + `/api/clubs/${slug}/manage`, {
+    ...init,
+    headers: { ...(init?.headers ?? {}), Authorization: `Bearer ${localStorage.getItem(TOKEN_KEY)}` },
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error ?? "Something went wrong");
+  return data;
+}
+
+function ClubManageContent() {
+  const { slug } = useParams<{ slug: string }>();
+  // LaddersManager invalidates every query after a change, which refreshes this one too.
+  const { data, isLoading, error } = useQuery<any>({
+    queryKey: ["club-manage", slug],
+    queryFn: () => manageFetch(slug),
+    enabled: !!slug,
+  });
+
+  if (isLoading) {
+    return (
+      <MainLayout>
+        <div className="max-w-4xl mx-auto py-8 px-4 space-y-4">
+          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-64 w-full" />
+        </div>
+      </MainLayout>
+    );
+  }
+
+  if (error || !data) {
+    return (
+      <MainLayout>
+        <div className="max-w-3xl mx-auto py-16 px-4 text-center">
+          <p className="text-muted-foreground">{(error as Error)?.message ?? "Club not found."}</p>
+          <Button asChild className="mt-4" variant="outline"><Link href="/clubs">Browse Clubs</Link></Button>
+        </div>
+      </MainLayout>
+    );
+  }
+
+  const { club, ladders, members, teams } = data;
+
+  return (
+    <MainLayout>
+      <div className="max-w-4xl mx-auto py-8 px-4">
+        <div className="flex items-start justify-between gap-4 flex-wrap mb-6">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-black flex items-center gap-2">
+              <Building2 className="w-7 h-7 text-primary" />
+              {club.name}
+            </h1>
+            <p className="text-sm text-muted-foreground mt-1 flex items-center gap-2">
+              Club admin
+              {club.status !== "approved" && <Badge variant="secondary">{club.status}</Badge>}
+            </p>
+          </div>
+          {club.status === "approved" && (
+            <Button asChild variant="outline" size="sm">
+              <Link href={`/clubs/${club.slug}`} className="flex items-center gap-1">
+                View public page <ExternalLink className="w-3.5 h-3.5" />
+              </Link>
+            </Button>
+          )}
+        </div>
+
+        <Tabs defaultValue="ladders">
+          <TabsList className="mb-6 flex-wrap h-auto">
+            <TabsTrigger value="ladders">Ladders ({ladders.length})</TabsTrigger>
+            <TabsTrigger value="teams">Teams ({teams.length})</TabsTrigger>
+            <TabsTrigger value="members">Members ({members.length})</TabsTrigger>
+            <TabsTrigger value="details">Club details</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="ladders">
+            <LaddersManager ladders={ladders} clubId={club.id} />
+          </TabsContent>
+
+          <TabsContent value="teams" className="space-y-4">
+            {ladders.length === 0 && (
+              <Card><CardContent className="py-8 text-center text-muted-foreground">Create a ladder first.</CardContent></Card>
+            )}
+            {ladders.map((l: any) => {
+              const ladderTeams = teams.filter((t: any) => t.ladderId === l.id);
+              return (
+                <Card key={l.id} className="border-primary/10">
+                  <CardHeader><CardTitle className="text-base">{l.name} ({ladderTeams.length})</CardTitle></CardHeader>
+                  <CardContent className="p-0">
+                    {ladderTeams.length === 0 ? (
+                      <p className="p-4 text-sm text-muted-foreground">
+                        {l.activeSeason ? "No teams have joined yet." : "No dates set for this ladder yet."}
+                      </p>
+                    ) : (
+                      <div className="divide-y">
+                        {ladderTeams.map((t: any) => (
+                          <div key={t.id} className="p-3 flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="font-medium text-sm truncate">{t.teamName}</p>
+                              <p className="text-xs text-muted-foreground truncate">
+                                {[t.player1?.fullName, t.player2?.fullName].filter(Boolean).join(" & ")}
+                              </p>
+                            </div>
+                            <div className="flex gap-2 shrink-0">
+                              <Badge variant="outline" className="text-xs">{t.status}</Badge>
+                              {t.paymentStatus !== "not_required" && (
+                                <Badge variant="outline" className="text-xs">{String(t.paymentStatus).replace(/_/g, " ")}</Badge>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </TabsContent>
+
+          <TabsContent value="members">
+            <Card className="border-primary/10">
+              <CardContent className="p-0">
+                <div className="divide-y">
+                  {members.map((m: any) => (
+                    <div key={m.id} className="p-3 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-medium text-sm truncate">{m.fullName}</p>
+                        <p className="text-xs text-muted-foreground truncate">{m.email}</p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {m.role === "admin" && <Badge className="text-xs">Admin</Badge>}
+                        <span className="text-xs text-muted-foreground">Joined {new Date(m.joinedAt).toLocaleDateString()}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="details">
+            <ClubDetailsForm club={club} />
+          </TabsContent>
+        </Tabs>
+      </div>
+    </MainLayout>
+  );
+}
+
+function ClubDetailsForm({ club }: { club: any }) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const initial = () => ({
+    name: club.name ?? "", description: club.description ?? "",
+    city: club.city ?? "", state: club.state ?? "", logoUrl: club.logoUrl ?? "",
+  });
+  const [form, setForm] = useState(initial);
+  useEffect(() => { setForm(initial()); }, [club.id]);
+
+  const save = useMutation({
+    mutationFn: () => manageFetch(club.slug, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(form),
+    }),
+    onSuccess: () => {
+      toast({ title: "Club details saved" });
+      qc.invalidateQueries({ queryKey: ["club-manage", club.slug] });
+      qc.invalidateQueries({ queryKey: ["club", club.slug] });
+      qc.invalidateQueries({ queryKey: ["clubs"] });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const set = (k: keyof ReturnType<typeof initial>) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setForm(f => ({ ...f, [k]: e.target.value }));
+
+  return (
+    <Card className="border-primary/10">
+      <CardContent className="pt-6 space-y-3">
+        <div>
+          <Label className="text-xs">Club name</Label>
+          <Input className="mt-1" value={form.name} onChange={set("name")} data-testid="input-club-name" />
+        </div>
+        <div>
+          <Label className="text-xs">Description</Label>
+          <Input className="mt-1" value={form.description} onChange={set("description")} placeholder="A sentence about your club" />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label className="text-xs">City</Label>
+            <Input className="mt-1" value={form.city} onChange={set("city")} />
+          </div>
+          <div>
+            <Label className="text-xs">State</Label>
+            <Select value={form.state} onValueChange={(v) => setForm(f => ({ ...f, state: v }))}>
+              <SelectTrigger className="mt-1"><SelectValue placeholder="Select state" /></SelectTrigger>
+              <SelectContent className="max-h-72">
+                {US_STATES.map(s => <SelectItem key={s.code} value={s.code}>{s.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        <div>
+          <Label className="text-xs">Logo link (optional)</Label>
+          <Input className="mt-1" value={form.logoUrl} onChange={set("logoUrl")} placeholder="https://..." />
+          <p className="text-xs text-muted-foreground mt-1">Paste a link to a square image. It must start with https://</p>
+        </div>
+        <p className="text-xs text-muted-foreground">Page address: pbclubladder.com/clubs/{club.slug}</p>
+        <Button onClick={() => save.mutate()} disabled={save.isPending || !form.name.trim()} data-testid="btn-save-club">
+          {save.isPending ? "Saving..." : "Save"}
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}

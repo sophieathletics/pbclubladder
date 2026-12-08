@@ -1,11 +1,11 @@
 import { Router, type IRouter } from "express";
-import { db, laddersTable, seasonsTable, teamsTable, challengesTable, inactivityDropsTable, teamInvitationsTable } from "@workspace/db";
+import { db, laddersTable, seasonsTable, teamsTable, challengesTable, inactivityDropsTable, teamInvitationsTable, clubsTable } from "@workspace/db";
 import { eq, and, asc, sql, inArray } from "drizzle-orm";
-import { requireAdmin } from "../lib/auth";
+import { requireAuth, isClubAdmin } from "../lib/auth";
 
 const router: IRouter = Router();
 
-async function enrichLadder(ladder: any) {
+export async function enrichLadder(ladder: any) {
   const [activeSeason] = await db.select().from(seasonsTable)
     .where(and(eq(seasonsTable.ladderId, ladder.id), eq(seasonsTable.isActive, true)))
     .limit(1);
@@ -50,7 +50,17 @@ function validateFee(v: any): { ok: boolean; value?: number | null; error?: stri
   return { ok: true, value: n };
 }
 
-router.post("/ladders", requireAdmin, async (req, res): Promise<void> => {
+router.post("/ladders", requireAuth, async (req, res): Promise<void> => {
+  const player = (req as any).player;
+  const clubId: string | null = typeof req.body.clubId === "string" && req.body.clubId ? req.body.clubId : null;
+  if (clubId) {
+    const [club] = await db.select({ id: clubsTable.id }).from(clubsTable).where(eq(clubsTable.id, clubId)).limit(1);
+    if (!club) { res.status(400).json({ error: "Club not found" }); return; }
+  }
+  if (!(await isClubAdmin(player, clubId))) {
+    res.status(403).json({ error: "Admin access required" });
+    return;
+  }
   const { name, description, sortOrder, category, location, address, city, state, level, entryFeeCents, startDate, endDate, signupDeadline } = req.body;
   if (!name) {
     res.status(400).json({ error: "name is required" });
@@ -74,6 +84,7 @@ router.post("/ladders", requireAdmin, async (req, res): Promise<void> => {
   const fee = validateFee(entryFeeCents);
   if (!fee.ok) { res.status(400).json({ error: fee.error }); return; }
   const [ladder] = await db.insert(laddersTable).values({
+    clubId,
     name,
     description: description ?? null,
     category: cat,
@@ -102,8 +113,14 @@ router.post("/ladders", requireAdmin, async (req, res): Promise<void> => {
   res.status(201).json(await enrichLadder(ladder));
 });
 
-router.patch("/ladders/:id", requireAdmin, async (req, res): Promise<void> => {
+router.patch("/ladders/:id", requireAuth, async (req, res): Promise<void> => {
   const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const [existing] = await db.select().from(laddersTable).where(eq(laddersTable.id, id)).limit(1);
+  if (!existing) { res.status(404).json({ error: "Ladder not found" }); return; }
+  if (!(await isClubAdmin((req as any).player, existing.clubId))) {
+    res.status(403).json({ error: "Admin access required" });
+    return;
+  }
   const { name, description, isActive, sortOrder, category, location, address, city, state, level, entryFeeCents } = req.body;
   const updates: any = {};
   if (name !== undefined) updates.name = name;
@@ -170,15 +187,28 @@ router.patch("/ladders/:id", requireAdmin, async (req, res): Promise<void> => {
   res.json(await enrichLadder(ladder));
 });
 
-router.delete("/ladders/:id", requireAdmin, async (req, res): Promise<void> => {
+router.delete("/ladders/:id", requireAuth, async (req, res): Promise<void> => {
   const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const [ladder] = await db.select().from(laddersTable).where(eq(laddersTable.id, id)).limit(1);
   if (!ladder) {
     res.status(404).json({ error: "Ladder not found" });
     return;
   }
+  const player = (req as any).player;
+  if (!(await isClubAdmin(player, ladder.clubId))) {
+    res.status(403).json({ error: "Admin access required" });
+    return;
+  }
   // Get all seasons for this ladder so we can clean up child records that lack cascade
   const seasons = await db.select({ id: seasonsTable.id }).from(seasonsTable).where(eq(seasonsTable.ladderId, id));
+  if (player.role !== "admin" && seasons.length > 0) {
+    const [teamCount] = await db.select({ count: sql<number>`count(*)::int` })
+      .from(teamsTable).where(inArray(teamsTable.seasonId, seasons.map(s => s.id)));
+    if ((teamCount?.count ?? 0) > 0) {
+      res.status(409).json({ error: "This ladder has teams. Set it to inactive instead, or contact support to delete it." });
+      return;
+    }
+  }
   if (seasons.length > 0) {
     const seasonIds = seasons.map(s => s.id);
     await db.delete(challengesTable).where(inArray(challengesTable.seasonId, seasonIds));

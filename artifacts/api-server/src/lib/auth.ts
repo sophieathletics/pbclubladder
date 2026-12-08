@@ -1,6 +1,6 @@
 import { type Request, type Response, type NextFunction } from "express";
-import { db, playersTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { db, playersTable, clubMembersTable } from "@workspace/db";
+import { eq, and } from "drizzle-orm";
 import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { logger } from "./logger";
 
@@ -89,6 +89,16 @@ export async function requireAdmin(req: Request, res: Response, next: NextFuncti
     }
     next();
   });
+}
+
+// Platform admins manage everything; club admins manage only their own club.
+export async function isClubAdmin(player: { id: string; role: string }, clubId: string | null | undefined): Promise<boolean> {
+  if (player.role === "admin") return true;
+  if (!clubId) return false;
+  const [m] = await db.select({ id: clubMembersTable.id }).from(clubMembersTable)
+    .where(and(eq(clubMembersTable.clubId, clubId), eq(clubMembersTable.playerId, player.id), eq(clubMembersTable.role, "admin")))
+    .limit(1);
+  return !!m;
 }
 
 export function requireCronSecret(req: Request, res: Response, next: NextFunction): void {

@@ -12,6 +12,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
+import { useQuery } from "@tanstack/react-query";
+import { API_BASE, TOKEN_KEY } from "@/lib/api-base";
 
 export function Navbar() {
   const { data: player, isLoading } = useGetCurrentPlayer();
@@ -22,6 +24,17 @@ export function Navbar() {
     { unread_only: true },
     { query: { enabled: !!player } }
   );
+
+  const { data: myClubs } = useQuery<any[]>({
+    queryKey: ["my-clubs"],
+    queryFn: async () => {
+      const r = await fetch(API_BASE + "/api/my-clubs", { headers: { Authorization: `Bearer ${localStorage.getItem(TOKEN_KEY)}` } });
+      if (!r.ok) return [];
+      return r.json();
+    },
+    enabled: !!player,
+  });
+  const managedClub = myClubs?.find((m: any) => m.role === "admin")?.club;
 
   const unreadCount = notificationsData?.unreadCount || 0;
 
@@ -55,6 +68,11 @@ export function Navbar() {
           <Link href="/challenge" className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-challenge">
             Challenge
           </Link>
+          {managedClub && (
+            <Link href={`/clubs/${managedClub.slug}/manage`} className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-manage-club">
+              My Club
+            </Link>
+          )}
           {player.role === "admin" && (
             <Link href="/admin" className="text-sm font-medium text-destructive hover:text-destructive/80 transition-colors flex items-center gap-1" data-testid="link-admin">
               <Shield className="w-4 h-4" />

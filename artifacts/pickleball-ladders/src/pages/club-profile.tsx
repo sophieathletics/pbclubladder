@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Trophy, Users, MapPin, Calendar, DollarSign, ArrowRight, Check } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
+import { useGetCurrentPlayer } from "@workspace/api-client-react";
 import { useToast } from "@/hooks/use-toast";
 
 function useClubProfile(slug: string) {
@@ -49,6 +50,9 @@ export default function ClubProfile() {
 
   const { data: club, isLoading, error } = useClubProfile(slug);
   const { data: myClubs } = useMyClubs();
+
+  const { data: me } = useGetCurrentPlayer({ query: { enabled: !!player, retry: false } });
+  const canManage = (me as any)?.role === "admin" || myClubs?.some((m: any) => m.club?.slug === slug && m.role === "admin");
 
   const isMember = myClubs?.some((m: any) => m.club?.slug === slug || m.club?.id === club?.id);
 
@@ -118,7 +122,12 @@ export default function ClubProfile() {
             </div>
             {club.description && <p className="text-sm text-muted-foreground mt-2">{club.description}</p>}
           </div>
-          <div className="shrink-0">
+          <div className="shrink-0 flex flex-col gap-2 items-stretch">
+            {canManage && (
+              <Button asChild variant="outline" data-testid="btn-manage-club">
+                <Link href={`/clubs/${slug}/manage`}>Manage club</Link>
+              </Button>
+            )}
             {isMember ? (
               <Button variant="secondary" disabled className="cursor-default">
                 <Check className="w-4 h-4 mr-1" /> Member
