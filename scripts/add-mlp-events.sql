@@ -40,3 +40,6 @@ CREATE TABLE IF NOT EXISTS mlp_ties (
 -- Number of round-robin weeks and maximum number of teams (added after the first version).
 ALTER TABLE mlp_events ADD COLUMN IF NOT EXISTS regular_weeks integer;
 ALTER TABLE mlp_events ADD COLUMN IF NOT EXISTS max_teams integer;
+
+-- No-play dates (the server also adds this column by itself when it starts).
+ALTER TABLE mlp_events ADD COLUMN IF NOT EXISTS skip_dates jsonb NOT NULL DEFAULT '[]'::jsonb;

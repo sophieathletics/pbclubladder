@@ -11,6 +11,8 @@ import { useToast } from "@/hooks/use-toast";
 import { Users, ArrowRight } from "lucide-react";
 import { apiFetch } from "@/lib/api-base";
 import { formatSessionDate } from "@/lib/session-ladder-labels";
+import { seasonDates } from "@/lib/mlp-labels";
+import { SkipDatesInput } from "@/components/skip-dates-input";
 
 const emptyForm = { name: "", gamePoints: "15", firstDate: "", startTime: "", location: "", regularWeeks: "7", maxTeams: "8" };
 
@@ -18,6 +20,7 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
   const { toast } = useToast();
   const qc = useQueryClient();
   const [form, setForm] = useState(emptyForm);
+  const [skipDates, setSkipDates] = useState<string[]>([]);
   const set = (k: keyof typeof emptyForm) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
 
   const { data: events } = useQuery<any[]>({
@@ -28,11 +31,12 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
   const create = useMutation({
     mutationFn: () => apiFetch("/api/mlp-events", {
       method: "POST",
-      body: JSON.stringify({ clubId, ...form, gamePoints: Number(form.gamePoints) }),
+      body: JSON.stringify({ clubId, ...form, gamePoints: Number(form.gamePoints), skipDates }),
     }),
     onSuccess: () => {
       toast({ title: "League created", description: "Open it to add the teams." });
       setForm(emptyForm);
+      setSkipDates([]);
       qc.invalidateQueries({ queryKey: ["mlp-events", clubSlug] });
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
@@ -56,7 +60,7 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
                     {e.maxTeams ? `${e.teamCount} of ${e.maxTeams} teams` : `${e.teamCount} ${e.teamCount === 1 ? "team" : "teams"}`}
-                    {e.weekCount > 0 ? ` · ${e.weekCount} weeks + championship week` : " · schedule not made yet"}
+                    {e.weekCount > 0 ? ` · ${e.weekCount} weeks + championship day` : " · schedule not made yet"}
                     {e.firstDate && ` · starts ${formatSessionDate(e.firstDate)}`}
                   </p>
                 </div>
@@ -74,7 +78,7 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
         <CardContent className="space-y-3">
           <p className="text-xs text-muted-foreground">
             Teams of four or more play one match a week: women's doubles, men's doubles and two mixed games, with a singles dreambreaker at 2-2.
-            You choose the number of round-robin weeks. After them, the top four play semi-finals, a final and a bronze match in championship week.
+            You choose the number of round-robin weeks. Championship day follows: every team plays for its final place, from the final and bronze match down.
           </p>
           <div>
             <Label className="text-xs">Name</Label>
@@ -112,8 +116,17 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
               <Input className="mt-1" value={form.location} onChange={(e) => set("location")(e.target.value)} placeholder="e.g. Courts 1 to 4" />
             </div>
           </div>
+          <SkipDatesInput value={skipDates} onChange={setSkipDates} />
+          {form.firstDate && Number(form.regularWeeks) > 0 && (() => {
+            const d = seasonDates(form.firstDate, Math.min(30, Number(form.regularWeeks)), skipDates);
+            return (
+              <p className="text-xs rounded-md bg-muted px-3 py-2" data-testid="mlp-dates-preview">
+                Round-robin weeks: {d.weeks.map(formatSessionDate).join(", ")}. Championship day: {formatSessionDate(d.championship)}.
+              </p>
+            );
+          })()}
           <p className="text-xs text-muted-foreground">
-            {form.regularWeeks ? `${form.regularWeeks} round-robin ${form.regularWeeks === "1" ? "week" : "weeks"}, then championship week: ${Number(form.regularWeeks) + 1} weeks in all.` : "Leave the weeks empty to have every team meet every other team once."}
+            {form.regularWeeks ? `${form.regularWeeks} round-robin ${form.regularWeeks === "1" ? "week" : "weeks"}, then championship day: ${Number(form.regularWeeks) + 1} play dates in all.` : "Leave the weeks empty to have every team meet every other team once."}
             {" "}With fewer teams than weeks, teams meet more than once.
           </p>
           <Button onClick={() => create.mutate()} disabled={create.isPending || !form.name.trim() || !form.firstDate} data-testid="btn-create-mlp">

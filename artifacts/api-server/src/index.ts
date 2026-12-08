@@ -1,5 +1,6 @@
 import app from "./app";
 import { logger } from "./lib/logger";
+import { pool } from "@workspace/db";
 
 const rawPort = process.env["PORT"];
 
@@ -14,6 +15,16 @@ const port = Number(rawPort);
 if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
+
+// Additive schema steps that are safe to repeat. They only run if the MLP tables already exist.
+async function ensureSchema(): Promise<void> {
+  try {
+    await pool.query(`ALTER TABLE IF EXISTS mlp_events ADD COLUMN IF NOT EXISTS skip_dates jsonb NOT NULL DEFAULT '[]'::jsonb`);
+  } catch (err) {
+    logger.error({ err }, "Schema check failed");
+  }
+}
+await ensureSchema();
 
 app.listen(port, (err) => {
   if (err) {

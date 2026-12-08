@@ -19,6 +19,8 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth-context";
 import { apiFetch } from "@/lib/api-base";
 import { formatSessionDate } from "@/lib/session-ladder-labels";
+import { stageLabel, stageOrder, championshipPreview, ordinal } from "@/lib/mlp-labels";
+import { SkipDatesInput } from "@/components/skip-dates-input";
 import { CalendarDays, MapPin, Clock, Trophy, Pencil, Trash2, Star } from "lucide-react";
 
 type View = any;
@@ -29,7 +31,6 @@ const GAMES: { key: GameKey; label: string }[] = [
   { key: "mx1", label: "Mixed 1" },
   { key: "mx2", label: "Mixed 2" },
 ];
-const STAGE_LABEL: Record<string, string> = { semi: "Semi-final", final: "Final", bronze: "Bronze match" };
 
 function useActions(id: string) {
   const qc = useQueryClient();
@@ -97,7 +98,7 @@ function EventView({ data }: { data: View }) {
           <Badge>MLP league</Badge>
           <Badge variant="outline">Rally scoring to {event.gamePoints}</Badge>
           <Badge variant="outline">{event.maxTeams ? `${teams.length} of ${event.maxTeams} teams` : `${teams.length} ${teams.length === 1 ? "team" : "teams"}`}</Badge>
-          {event.regularWeeks && <Badge variant="outline">{event.regularWeeks} weeks + championship</Badge>}
+          {event.regularWeeks && <Badge variant="outline">{event.regularWeeks} weeks + championship day</Badge>}
           {!event.isActive && <Badge variant="secondary">Hidden from players</Badge>}
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-sm text-muted-foreground">
@@ -166,6 +167,9 @@ function EventView({ data }: { data: View }) {
                   Create the schedule
                 </Button>
                 {teams.length >= 2 && <p className="text-xs text-muted-foreground">{schedulePreview(teams.length, event.regularWeeks)}</p>}
+                {(event.skipDates ?? []).length > 0 && (
+                  <p className="text-xs text-muted-foreground">No play on {event.skipDates.map(formatSessionDate).join(", ")}: the weeks after move back.</p>
+                )}
               </CardContent>
             </Card>
           )}
@@ -177,13 +181,12 @@ function EventView({ data }: { data: View }) {
             <Card className="border-primary/30">
               <CardContent className="p-4 space-y-2">
                 <p className="font-semibold text-sm">The regular season is complete</p>
-                <p className="text-sm text-muted-foreground">
-                  {teams.length >= 4
-                    ? "Set up championship week: 1st plays 4th and 2nd plays 3rd, then the final and the bronze match."
-                    : "Set up championship week: the top two teams play the final."}
-                </p>
-                <Button onClick={() => run(() => apiFetch(`/api/mlp-events/${event.id}/playoffs`, { method: "POST" }), "Championship week is set")} data-testid="btn-mlp-start-playoffs">
-                  Set up championship week
+                <p className="text-sm text-muted-foreground">Set up championship day from the standings:</p>
+                <ul className="text-sm text-muted-foreground list-disc pl-5 space-y-0.5">
+                  {championshipPreview(teams.length).map((line) => <li key={line}>{line}</li>)}
+                </ul>
+                <Button onClick={() => run(() => apiFetch(`/api/mlp-events/${event.id}/playoffs`, { method: "POST" }), "Championship day is set")} data-testid="btn-mlp-start-playoffs">
+                  Set up championship day
                 </Button>
               </CardContent>
             </Card>
@@ -191,14 +194,28 @@ function EventView({ data }: { data: View }) {
 
           {playoffs.length > 0 && (
             <section>
-              <WeekHeader title="Championship week" date={playoffs[0].date} canManage={canManage}
+              {(data.placings ?? []).length > 0 && (
+                <Card className="mb-3">
+                  <CardContent className="p-4">
+                    <p className="font-semibold text-sm mb-2">Final placings</p>
+                    <ol className="grid sm:grid-cols-2 gap-x-6 gap-y-1 text-sm">
+                      {data.placings.map((pl: any) => (
+                        <li key={pl.teamId} className={memberTeams.includes(pl.teamId) ? "font-bold" : ""}>
+                          <span className="inline-block w-10 text-muted-foreground">{ordinal(pl.place)}</span>{nameOf.get(pl.teamId)}
+                        </li>
+                      ))}
+                    </ol>
+                  </CardContent>
+                </Card>
+              )}
+              <WeekHeader title="Championship day" date={playoffs[0].date} canManage={canManage}
                 onDate={(date) => run(() => apiFetch(`/api/mlp-events/${event.id}/round-date`, { method: "PATCH", body: JSON.stringify({ round: "playoffs", date }) }))} />
               <div className="space-y-3">
-                {["final", "bronze", "semi"].flatMap((stage) => playoffs.filter((t: any) => t.stage === stage).sort((a: any, b: any) => a.round - b.round)).map((t: any) => (
-                  <TieCard key={t.id} tie={t} label={STAGE_LABEL[t.stage]} nameOf={nameOf} canScore={canManage || myTeams.includes(t.teamAId) || myTeams.includes(t.teamBId)} run={run} myTeams={memberTeams} />
+                {[...playoffs].sort((a: any, b: any) => stageOrder(a.stage) - stageOrder(b.stage) || a.round - b.round).map((t: any) => (
+                  <TieCard key={t.id} tie={t} label={stageLabel(t.stage)} nameOf={nameOf} canScore={canManage || myTeams.includes(t.teamAId) || myTeams.includes(t.teamBId)} run={run} myTeams={memberTeams} />
                 ))}
-                {teams.length >= 4 && !final && (
-                  <p className="text-sm text-muted-foreground">The final and the bronze match appear once both semi-finals have a result.</p>
+                {playoffs.some((t: any) => !t.winnerId && /^(semi|playin)/.test(t.stage)) && (
+                  <p className="text-sm text-muted-foreground">The second matches of the day appear here as soon as the first ones have a result.</p>
                 )}
               </div>
             </section>
@@ -256,7 +273,7 @@ function EventView({ data }: { data: View }) {
           </Card>
           <p className="text-xs text-muted-foreground mt-2">
             Ranked by matches won, then games won, then points won, over the regular season. Dreambreaker points are not counted.
-            {teams.length >= 4 ? " The top four go to championship week." : ""}
+            {" "}On championship day every team plays for its final place.
           </p>
         </TabsContent>
 
@@ -293,7 +310,7 @@ function EventView({ data }: { data: View }) {
 function schedulePreview(teamCount: number, regularWeeks: number | null): string {
   const full = teamCount % 2 === 0 ? teamCount - 1 : teamCount;
   const weeks = regularWeeks ?? full;
-  const parts = [`${teamCount} teams, ${weeks} round-robin ${weeks === 1 ? "week" : "weeks"}, then championship week.`];
+  const parts = [`${teamCount} teams, ${weeks} round-robin ${weeks === 1 ? "week" : "weeks"}, then championship day.`];
   if (weeks > full) parts.push("There are fewer teams than weeks, so some teams meet more than once.");
   if (weeks < full) parts.push("There are more teams than weeks, so not every team meets every other team.");
   if (teamCount % 2 === 1) parts.push("With an odd number of teams, one team rests each week.");
@@ -606,6 +623,8 @@ function SettingsPanel({ event, club, hasSchedule, hasPlayoffs, run }: {
     gamePoints: String(event.gamePoints), firstDate: event.firstDate ?? "",
     regularWeeks: event.regularWeeks ? String(event.regularWeeks) : "", maxTeams: event.maxTeams ? String(event.maxTeams) : "",
   });
+  const [skipDates, setSkipDates] = useState<string[]>(event.skipDates ?? []);
+  const skipChanged = JSON.stringify(skipDates) !== JSON.stringify(event.skipDates ?? []);
   const set = (k: keyof typeof f) => (v: string) => setF((cur) => ({ ...cur, [k]: v }));
   const patch = (body: any, msg: string) => run(() => apiFetch(`/api/mlp-events/${event.id}`, { method: "PATCH", body: JSON.stringify(body) }), msg);
 
@@ -652,10 +671,14 @@ function SettingsPanel({ event, club, hasSchedule, hasPlayoffs, run }: {
             </div>
           </div>
           <p className="text-xs text-muted-foreground">
-            Championship week comes after the round-robin weeks.
+            Championship day comes one week after the last round-robin week.
             {hasSchedule && " To change the number of weeks, reset the schedule first. Change a week's date directly on the Schedule tab."}
           </p>
-          <Button size="sm" disabled={!f.name.trim()} onClick={() => patch({ ...f, gamePoints: Number(f.gamePoints) }, "Saved")}>Save</Button>
+          <SkipDatesInput value={skipDates} onChange={setSkipDates} />
+          {hasSchedule && skipChanged && (
+            <p className="text-xs text-amber-700">Saving will recalculate the date of every week and of championship day from the first week. Dates you moved by hand are replaced.</p>
+          )}
+          <Button size="sm" disabled={!f.name.trim()} onClick={() => patch({ ...f, gamePoints: Number(f.gamePoints), skipDates }, "Saved")}>Save</Button>
         </CardContent>
       </Card>
 
@@ -673,11 +696,11 @@ function SettingsPanel({ event, club, hasSchedule, hasPlayoffs, run }: {
           {hasPlayoffs && (
             <div className="flex items-center justify-between gap-3 flex-wrap border-t pt-3">
               <div>
-                <p className="font-medium text-sm">Reset championship week</p>
+                <p className="font-medium text-sm">Reset championship day</p>
                 <p className="text-xs text-muted-foreground">Removes the championship matches and their scores. The round-robin weeks stay.</p>
               </div>
-              <Confirm title="Reset championship week?" text="The semi-finals, final and bronze match will be deleted with their scores." action="Reset"
-                onConfirm={() => run(() => apiFetch(`/api/mlp-events/${event.id}/playoffs`, { method: "DELETE" }), "Championship week reset")}
+              <Confirm title="Reset championship day?" text="Every championship day match will be deleted with its score." action="Reset"
+                onConfirm={() => run(() => apiFetch(`/api/mlp-events/${event.id}/playoffs`, { method: "DELETE" }), "Championship day reset")}
                 trigger={<Button size="sm" variant="outline">Reset</Button>} />
             </div>
           )}

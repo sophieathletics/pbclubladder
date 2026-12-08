@@ -113,3 +113,91 @@ export function addDays(date: string, days: number): string {
   const [y, m, d] = date.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
+
+// ── Dates ─────────────────────────────────────────────────────────────────────
+
+// First play date strictly after `after`, one week at a time, jumping over no-play dates.
+export function nextPlayDate(after: string, skip: string[] = []): string {
+  let d = addDays(after, 7);
+  for (let guard = 0; skip.includes(d) && guard < 60; guard++) d = addDays(d, 7);
+  return d;
+}
+
+// One date per week from `first`, jumping over no-play dates (the weeks after a skip move back).
+export function scheduleDates(first: string, count: number, skip: string[] = []): string[] {
+  const out: string[] = [];
+  let d = first;
+  for (let guard = 0; skip.includes(d) && guard < 60; guard++) d = addDays(d, 7);
+  while (out.length < count) { out.push(d); d = nextPlayDate(d, skip); }
+  return out;
+}
+
+// ── Championship day: every team plays ────────────────────────────────────────
+// Teams are taken four at a time from the top of the standings. Each group of four plays
+// two semi-finals, then a match between the winners and one between the losers:
+// places 1-4 give the final and the bronze match, places 5-8 the 5th and 7th place matches, etc.
+// Left over at the bottom: two teams play one placement match; three teams play a play-in
+// (the lower two), whose winner meets the third; a single team has no opponent.
+
+export interface PlannedTie { stage: string; round: number; teamAId: string; teamBId: string }
+const semiStage = (p: number) => (p === 1 ? "semi" : `semi${p}`);
+const winnersStage = (p: number) => (p === 1 ? "final" : `place${p}`);
+const losersStage = (p: number) => (p === 1 ? "bronze" : `place${p + 2}`);
+
+export function championshipOpeners(ranked: string[]): PlannedTie[] {
+  const out: PlannedTie[] = [];
+  let i = 0;
+  for (; ranked.length - i >= 4; i += 4) {
+    out.push({ stage: semiStage(i + 1), round: 1, teamAId: ranked[i], teamBId: ranked[i + 3] });
+    out.push({ stage: semiStage(i + 1), round: 2, teamAId: ranked[i + 1], teamBId: ranked[i + 2] });
+  }
+  const left = ranked.length - i;
+  if (left === 2) out.push({ stage: winnersStage(i + 1), round: 2, teamAId: ranked[i], teamBId: ranked[i + 1] });
+  if (left === 3) out.push({ stage: `playin${i + 1}`, round: 1, teamAId: ranked[i + 1], teamBId: ranked[i + 2] });
+  return out;
+}
+
+type DoneTie = { stage: string; round: number; teamAId: string; teamBId: string; winnerId: string | null };
+const loserOf = (t: DoneTie) => (t.winnerId === t.teamAId ? t.teamBId : t.teamAId);
+
+// Second matches of the day, given the results so far. `wanted` must exist with these teams;
+// `waiting` are stages whose first matches are not all decided yet.
+export function championshipFollowUps(ranked: string[], ties: DoneTie[]): { wanted: PlannedTie[]; waiting: string[] } {
+  const wanted: PlannedTie[] = [], waiting: string[] = [];
+  const stages = Array.from(new Set(ties.map((t) => t.stage)));
+  for (const s of stages) {
+    const semi = /^semi(\d*)$/.exec(s);
+    if (semi) {
+      const p = semi[1] ? Number(semi[1]) : 1;
+      const pair = ties.filter((t) => t.stage === s).sort((a, b) => a.round - b.round);
+      if (pair.length !== 2) continue;
+      if (pair.every((t) => t.winnerId)) {
+        wanted.push({ stage: winnersStage(p), round: 2, teamAId: pair[0].winnerId!, teamBId: pair[1].winnerId! });
+        wanted.push({ stage: losersStage(p), round: 2, teamAId: loserOf(pair[0]), teamBId: loserOf(pair[1]) });
+      } else waiting.push(winnersStage(p), losersStage(p));
+    }
+    const playin = /^playin(\d+)$/.exec(s);
+    if (playin) {
+      const p = Number(playin[1]);
+      const t = ties.find((x) => x.stage === s)!;
+      if (t.winnerId && ranked[p - 1]) wanted.push({ stage: winnersStage(p), round: 2, teamAId: ranked[p - 1], teamBId: t.winnerId });
+      else waiting.push(winnersStage(p));
+    }
+  }
+  return { wanted, waiting };
+}
+
+// Final placings known so far, from the championship results.
+export function finalPlacings(ranked: string[], ties: DoneTie[]): { place: number; teamId: string }[] {
+  if (ties.length === 0) return [];
+  const out: { place: number; teamId: string }[] = [];
+  for (const t of ties) {
+    if (!t.winnerId) continue;
+    const place = t.stage === "final" ? 1 : t.stage === "bronze" ? 3 : /^place(\d+)$/.test(t.stage) ? Number(t.stage.slice(5)) : null;
+    if (place) out.push({ place, teamId: t.winnerId }, { place: place + 1, teamId: loserOf(t) });
+    const playin = /^playin(\d+)$/.exec(t.stage);
+    if (playin) out.push({ place: Number(playin[1]) + 2, teamId: loserOf(t) });
+  }
+  if (ranked.length >= 5 && ranked.length % 4 === 1) out.push({ place: ranked.length, teamId: ranked[ranked.length - 1] });
+  return out.sort((a, b) => a.place - b.place);
+}

@@ -115,7 +115,7 @@ function MyEventsContent() {
                 actions={<Button asChild size="sm"><Link href={`/mlp/${m.id}`}>{m.isCaptain ? "Schedule & enter scores" : "Schedule & standings"} <ArrowRight className="w-3.5 h-3.5 ml-1" /></Link></Button>}>
                 <Fact label="Your team">{m.teamName}{m.isCaptain ? " (you are captain)" : ""}</Fact>
                 {m.next ? (
-                  <Fact label={m.next.stage === "regular" ? `Next match, week ${m.next.week}` : "Championship week"}>
+                  <Fact label={m.next.stage === "regular" ? `Next match, week ${m.next.week}` : "Championship day"}>
                     vs {m.next.opponent ?? "to be decided"}
                     {m.next.date ? ` · ${formatSessionDate(m.next.date)}` : ""}{m.startTime ? `, ${m.startTime}` : ""}
                   </Fact>

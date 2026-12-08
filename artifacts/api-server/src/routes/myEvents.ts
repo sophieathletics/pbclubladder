@@ -94,7 +94,7 @@ router.get("/my-events", requireAuth, async (req, res): Promise<void> => {
   const mlp = await Promise.all(mlpTeams.map(async ({ team, event, club }) => {
     const ties = await db.select().from(mlpTiesTable)
       .where(and(eq(mlpTiesTable.eventId, event.id), or(eq(mlpTiesTable.teamAId, team.id), eq(mlpTiesTable.teamBId, team.id))));
-    const order = (t: typeof ties[number]) => (t.stage === "regular" ? t.round : 1000 + (t.stage === "semi" ? 0 : 1));
+    const order = (t: typeof ties[number]) => (t.stage === "regular" ? t.round : 1000 + t.round);
     const next = ties.filter((t) => !t.winnerId).sort((a, b) => order(a) - order(b))[0];
     let opponent: string | null = null;
     if (next) {
