@@ -192,6 +192,24 @@ router.post("/admin/clubs/:id/approve", requireAdmin, express.json(), async (req
   res.json({ success: true, club });
 });
 
+// ── Platform admin: create a club directly (approved at once, no admin attached) ──
+
+router.post("/admin/clubs", requireAdmin, express.json(), async (req, res): Promise<void> => {
+  const me = (req as any).player;
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const name = str(req.body.name);
+  if (!name) { res.status(400).json({ error: "Club name is required" }); return; }
+  const slugClean = (str(req.body.slug) ?? name).toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+  if (!slugClean) { res.status(400).json({ error: "Club URL is required" }); return; }
+  const existing = await db.select({ id: clubsTable.id }).from(clubsTable).where(eq(clubsTable.slug, slugClean)).limit(1);
+  if (existing.length > 0) { res.status(409).json({ error: "That club URL is already taken. Please choose another." }); return; }
+  const [club] = await db.insert(clubsTable).values({
+    name, slug: slugClean, city: str(req.body.city), state: str(req.body.state), description: str(req.body.description),
+    contactName: me.fullName, contactEmail: me.email, status: "approved", approvedAt: new Date(),
+  }).returning();
+  res.status(201).json(club);
+});
+
 // ── Platform admin: reject a club ────────────────────────────────────────────
 
 router.post("/admin/clubs/:id/reject", requireAdmin, express.json(), async (req, res): Promise<void> => {
@@ -309,6 +327,64 @@ router.patch("/clubs/:slug/manage", requireAuth, express.json(), async (req, res
   if (Object.keys(updates).length === 0) { res.json(club); return; }
   const [updated] = await db.update(clubsTable).set(updates).where(eq(clubsTable.id, club.id)).returning();
   res.json(updated);
+});
+
+// ── Club admin: manage who administers the club ──────────────────────────────
+
+async function countClubAdmins(clubId: string): Promise<number> {
+  const [c] = await db.select({ count: sql<number>`count(*)::int` }).from(clubMembersTable)
+    .where(and(eq(clubMembersTable.clubId, clubId), eq(clubMembersTable.role, "admin")));
+  return c?.count ?? 0;
+}
+
+// A club must keep at least one admin, unless the platform admin (who can always manage it) is the one acting.
+async function wouldLeaveClubWithoutAdmin(req: any, clubId: string, playerId: string): Promise<boolean> {
+  if (req.player.role === "admin") return false;
+  const [m] = await db.select().from(clubMembersTable)
+    .where(and(eq(clubMembersTable.clubId, clubId), eq(clubMembersTable.playerId, playerId))).limit(1);
+  return m?.role === "admin" && (await countClubAdmins(clubId)) <= 1;
+}
+
+router.post("/clubs/:slug/admins", requireAuth, express.json(), async (req, res): Promise<void> => {
+  const club = await loadManagedClub(req, res);
+  if (!club) return;
+  const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  if (!email) { res.status(400).json({ error: "Enter the person's email address" }); return; }
+  const [target] = await db.select({ id: playersTable.id, fullName: playersTable.fullName }).from(playersTable)
+    .where(sql`lower(${playersTable.email}) = ${email}`).limit(1);
+  if (!target) {
+    res.status(404).json({ error: "No account uses that email yet. Ask them to register on the site first, then add them here." });
+    return;
+  }
+  await db.insert(clubMembersTable).values({ clubId: club.id, playerId: target.id, role: "admin" })
+    .onConflictDoUpdate({ target: [clubMembersTable.clubId, clubMembersTable.playerId], set: { role: "admin" } });
+  res.json({ success: true, fullName: target.fullName });
+});
+
+router.delete("/clubs/:slug/admins/:playerId", requireAuth, async (req, res): Promise<void> => {
+  const club = await loadManagedClub(req, res);
+  if (!club) return;
+  const playerId = String(req.params.playerId);
+  if (await wouldLeaveClubWithoutAdmin(req, club.id, playerId)) {
+    res.status(409).json({ error: "A club needs at least one admin. Add another admin first." });
+    return;
+  }
+  await db.update(clubMembersTable).set({ role: "member" })
+    .where(and(eq(clubMembersTable.clubId, club.id), eq(clubMembersTable.playerId, playerId)));
+  res.json({ success: true });
+});
+
+router.delete("/clubs/:slug/members/:playerId", requireAuth, async (req, res): Promise<void> => {
+  const club = await loadManagedClub(req, res);
+  if (!club) return;
+  const playerId = String(req.params.playerId);
+  if (await wouldLeaveClubWithoutAdmin(req, club.id, playerId)) {
+    res.status(409).json({ error: "A club needs at least one admin. Add another admin first." });
+    return;
+  }
+  await db.delete(clubMembersTable)
+    .where(and(eq(clubMembersTable.clubId, club.id), eq(clubMembersTable.playerId, playerId)));
+  res.json({ success: true });
 });
 
 export default router;

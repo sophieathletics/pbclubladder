@@ -755,6 +755,28 @@ function AdminClubsPanel() {
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
 
+  const [newClub, setNewClub] = useState({ name: "", city: "", state: "" });
+  const createClub = useMutation({
+    mutationFn: async () => {
+      const token = localStorage.getItem(TOKEN_KEY);
+      const r = await fetch(API_BASE + "/api/admin/clubs", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(newClub),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error ?? "Something went wrong");
+      return d;
+    },
+    onSuccess: (club: any) => {
+      toast({ title: `${club.name} created`, description: "Open Manage to add its admins and events." });
+      setNewClub({ name: "", city: "", state: "" });
+      qc.invalidateQueries({ queryKey: ["admin-clubs"] });
+      qc.invalidateQueries({ queryKey: ["clubs"] });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
   const statusColor: Record<string, string> = {
     suspended: "bg-gray-200 text-gray-700",
     pending: "bg-yellow-100 text-yellow-800",
@@ -766,6 +788,26 @@ function AdminClubsPanel() {
 
   return (
     <div className="space-y-3">
+      <Card className="border-primary/10">
+        <CardContent className="p-4">
+          <p className="font-semibold mb-2">Add a club</p>
+          <form
+            className="flex gap-2 flex-wrap"
+            onSubmit={(e) => { e.preventDefault(); if (newClub.name.trim()) createClub.mutate(); }}
+          >
+            <Input className="flex-1 min-w-[180px]" placeholder="Club name" aria-label="Club name" value={newClub.name}
+              onChange={(e) => setNewClub({ ...newClub, name: e.target.value })} data-testid="input-new-club-name" />
+            <Input className="w-36" placeholder="City" aria-label="City" value={newClub.city}
+              onChange={(e) => setNewClub({ ...newClub, city: e.target.value })} />
+            <Input className="w-20" placeholder="State" aria-label="State" maxLength={2} value={newClub.state}
+              onChange={(e) => setNewClub({ ...newClub, state: e.target.value.toUpperCase() })} />
+            <Button type="submit" disabled={createClub.isPending || !newClub.name.trim()} data-testid="btn-create-club">Add club</Button>
+          </form>
+          <p className="text-xs text-muted-foreground mt-2">
+            The club goes live at once. Then open Manage to add its admins.
+          </p>
+        </CardContent>
+      </Card>
       {(!clubs || clubs.length === 0) && (
         <Card className="border-primary/10">
           <CardContent className="py-8 text-center text-muted-foreground">No club applications yet.</CardContent>
@@ -805,6 +847,11 @@ function AdminClubsPanel() {
               )}
               {club.status !== "pending" && (
                 <div className="flex gap-2 shrink-0 flex-wrap">
+                  {club.status !== "rejected" && (
+                    <Button size="sm" asChild data-testid={`btn-manage-club-${club.slug}`}>
+                      <Link href={`/clubs/${club.slug}/manage`}>Manage</Link>
+                    </Button>
+                  )}
                   {club.status === "approved" && (
                     <>
                       <Button size="sm" variant="outline" asChild>

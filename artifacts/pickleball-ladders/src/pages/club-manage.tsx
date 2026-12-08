@@ -15,7 +15,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { Building2, ExternalLink } from "lucide-react";
-import { API_BASE, TOKEN_KEY } from "@/lib/api-base";
+import { API_BASE, TOKEN_KEY, apiFetch } from "@/lib/api-base";
 import { US_STATES } from "@/lib/us-states";
 
 export default function ClubManage() {
@@ -34,6 +34,100 @@ async function manageFetch(slug: string, init?: RequestInit) {
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error ?? "Something went wrong");
   return data;
+}
+
+function MembersPanel({ slug, members }: { slug: string; members: any[] }) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [email, setEmail] = useState("");
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["club-manage", slug] });
+    qc.invalidateQueries({ queryKey: ["my-clubs"] });
+  };
+  const onError = (err: any) => toast({ title: "Couldn't do that", description: err.message, variant: "destructive" });
+
+  const addAdmin = useMutation({
+    mutationFn: (addr: string) => apiFetch(`/api/clubs/${slug}/admins`, { method: "POST", body: JSON.stringify({ email: addr }) }),
+    onSuccess: (d: any) => { toast({ title: `${d.fullName} is now an admin` }); setEmail(""); refresh(); },
+    onError,
+  });
+  const change = useMutation({
+    mutationFn: ({ id, kind }: { id: string; kind: "admins" | "members" }) =>
+      apiFetch(`/api/clubs/${slug}/${kind}/${id}`, { method: "DELETE" }),
+    onSuccess: (_d, { kind }) => { toast({ title: kind === "admins" ? "Admin rights removed" : "Removed from the club" }); refresh(); },
+    onError,
+  });
+
+  const admins = members.filter((m) => m.role === "admin");
+
+  return (
+    <div className="space-y-4">
+      <Card className="border-primary/10">
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base">Club admins ({admins.length})</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            Admins can create events, run sessions, enter scores and edit the club. Add as many as you need.
+          </p>
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => { e.preventDefault(); if (email.trim()) addAdmin.mutate(email.trim()); }}
+          >
+            <Input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Email of the person's account"
+              aria-label="Email of the new admin"
+              data-testid="input-add-admin-email"
+            />
+            <Button type="submit" disabled={addAdmin.isPending || !email.trim()} data-testid="btn-add-admin">Add admin</Button>
+          </form>
+          <p className="text-xs text-muted-foreground">The person needs an account on the site first.</p>
+        </CardContent>
+      </Card>
+
+      <Card className="border-primary/10">
+        <CardContent className="p-0">
+          {members.length === 0 && (
+            <p className="p-6 text-center text-sm text-muted-foreground">No members or admins yet.</p>
+          )}
+          <div className="divide-y">
+            {members.map((m: any) => (
+              <div key={m.id} className="p-3 flex items-center justify-between gap-3 flex-wrap">
+                <div className="min-w-0">
+                  <div className="font-medium text-sm truncate flex items-center gap-2">
+                    {m.fullName}
+                    {m.role === "admin" && <Badge className="text-xs">Admin</Badge>}
+                  </div>
+                  <p className="text-xs text-muted-foreground truncate">{m.email} · Joined {new Date(m.joinedAt).toLocaleDateString()}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {m.role === "admin" ? (
+                    <Button size="sm" variant="outline" disabled={change.isPending} onClick={() => change.mutate({ id: m.id, kind: "admins" })} data-testid={`btn-remove-admin-${m.id}`}>
+                      Remove admin rights
+                    </Button>
+                  ) : (
+                    <Button size="sm" variant="outline" disabled={addAdmin.isPending} onClick={() => addAdmin.mutate(m.email)}>
+                      Make admin
+                    </Button>
+                  )}
+                  <Button
+                    size="sm" variant="ghost" className="text-destructive hover:text-destructive" disabled={change.isPending}
+                    onClick={() => { if (window.confirm(`Remove ${m.fullName} from this club?`)) change.mutate({ id: m.id, kind: "members" }); }}
+                    data-testid={`btn-remove-member-${m.id}`}
+                  >
+                    Remove
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
 }
 
 function ClubManageContent() {
@@ -150,24 +244,7 @@ function ClubManageContent() {
           </TabsContent>
 
           <TabsContent value="members">
-            <Card className="border-primary/10">
-              <CardContent className="p-0">
-                <div className="divide-y">
-                  {members.map((m: any) => (
-                    <div key={m.id} className="p-3 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="font-medium text-sm truncate">{m.fullName}</p>
-                        <p className="text-xs text-muted-foreground truncate">{m.email}</p>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        {m.role === "admin" && <Badge className="text-xs">Admin</Badge>}
-                        <span className="text-xs text-muted-foreground">Joined {new Date(m.joinedAt).toLocaleDateString()}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
+            <MembersPanel slug={club.slug} members={members} />
           </TabsContent>
 
           <TabsContent value="details">

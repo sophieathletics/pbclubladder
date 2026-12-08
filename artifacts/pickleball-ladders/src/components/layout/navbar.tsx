@@ -34,7 +34,7 @@ export function Navbar() {
     },
     enabled: !!player,
   });
-  const managedClub = myClubs?.find((m: any) => m.role === "admin")?.club;
+  const managedClubs = (myClubs ?? []).filter((m: any) => m.role === "admin").map((m: any) => m.club);
 
   const unreadCount = notificationsData?.unreadCount || 0;
 
@@ -48,14 +48,14 @@ export function Navbar() {
 
   const NavLinks = () => (
     <>
+      <Link href="/clubs" className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-clubs">
+        Clubs
+      </Link>
       <Link href="/ladders" className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-ladders">
         Join a Ladder
       </Link>
       <Link href="/leaderboard" className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-leaderboard">
         Leaderboard
-      </Link>
-      <Link href="/clubs" className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-clubs">
-        Clubs
       </Link>
       {player && (
         <>
@@ -68,10 +68,24 @@ export function Navbar() {
           <Link href="/challenge" className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-challenge">
             Challenge
           </Link>
-          {managedClub && (
-            <Link href={`/clubs/${managedClub.slug}/manage`} className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-manage-club">
+          {managedClubs.length === 1 && (
+            <Link href={`/clubs/${managedClubs[0].slug}/manage`} className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-manage-club">
               My Club
             </Link>
+          )}
+          {managedClubs.length > 1 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger className="text-sm font-medium hover:text-primary transition-colors text-left" data-testid="link-manage-clubs">
+                My Clubs
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                {managedClubs.map((c: any) => (
+                  <DropdownMenuItem key={c.id} asChild>
+                    <Link href={`/clubs/${c.slug}/manage`} className="w-full cursor-pointer">{c.name}</Link>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
           {player.role === "admin" && (
             <Link href="/admin" className="text-sm font-medium text-destructive hover:text-destructive/80 transition-colors flex items-center gap-1" data-testid="link-admin">
