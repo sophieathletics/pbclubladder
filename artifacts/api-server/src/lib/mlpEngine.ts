@@ -67,6 +67,18 @@ export function roundRobin<T>(teams: T[]): [T, T][][] {
   return rounds;
 }
 
+// Fills a set number of weeks. Fewer teams than weeks: the round robin starts over (sides swapped),
+// so teams meet again. More teams than weeks: only the first weeks of the round robin are played.
+export function seasonSchedule<T>(teams: T[], weeks?: number | null): [T, T][][] {
+  const base = roundRobin(teams);
+  if (base.length === 0) return [];
+  const total = weeks && weeks > 0 ? weeks : base.length;
+  return Array.from({ length: total }, (_, i) => {
+    const cycle = Math.floor(i / base.length);
+    return base[i % base.length].map(([a, b]) => (cycle % 2 === 0 ? [a, b] : [b, a]) as [T, T]);
+  });
+}
+
 export interface TeamStanding {
   teamId: string;
   played: number; tiesWon: number; tiesLost: number;

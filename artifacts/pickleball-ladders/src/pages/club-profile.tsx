@@ -184,11 +184,15 @@ export default function ClubProfile() {
                       <Badge variant="outline" className="text-[10px]">Games to {e.gamePoints}</Badge>
                     </div>
                     <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1.5 text-xs text-muted-foreground">
-                      <span className="flex items-center gap-1"><Users className="w-3.5 h-3.5" />{e.teamCount} {e.teamCount === 1 ? "team" : "teams"}</span>
+                      <span className="flex items-center gap-1">
+                        <Users className="w-3.5 h-3.5" />
+                        {e.maxTeams ? `${e.teamCount} of ${e.maxTeams} teams` : `${e.teamCount} ${e.teamCount === 1 ? "team" : "teams"}`}
+                        {e.maxTeams && e.teamCount >= e.maxTeams ? " (full)" : ""}
+                      </span>
                       {e.firstDate && (
                         <span className="flex items-center gap-1">
                           <Calendar className="w-3.5 h-3.5" />
-                          {e.weekCount > 0 ? `${e.weekCount} weeks + playoffs from ` : "Starts "}{formatSessionDate(e.firstDate)}
+                          {(e.weekCount || e.regularWeeks) ? `${(e.weekCount || e.regularWeeks) + 1} weeks from ` : "Starts "}{formatSessionDate(e.firstDate)}
                           {e.startTime ? `, ${e.startTime}` : ""}
                         </span>
                       )}

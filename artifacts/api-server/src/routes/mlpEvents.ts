@@ -2,7 +2,7 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { db, clubsTable, playersTable, mlpEventsTable, mlpTeamsTable, mlpTiesTable, type MlpPlayer } from "@workspace/db";
 import { eq, and, asc, desc, inArray, ne, sql } from "drizzle-orm";
 import { requireAuth, isClubAdmin, parseToken } from "../lib/auth";
-import { tieResult, cleanScores, roundRobin, computeTeamStandings, addDays } from "../lib/mlpEngine";
+import { tieResult, cleanScores, seasonSchedule, computeTeamStandings, addDays } from "../lib/mlpEngine";
 
 const router: IRouter = Router();
 
@@ -14,6 +14,13 @@ const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{
 const clean = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
 const param = (req: Request, name: string) => String(req.params[name]);
 const GAME_POINTS = [15, 21];
+
+// Optional whole number within a range; "" or null clears it. Returns undefined when invalid.
+function optionalInt(v: unknown, min: number, max: number): number | null | undefined {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= min && n <= max ? n : undefined;
+}
 
 async function optionalPlayer(req: Request): Promise<Player | null> {
   const header = req.headers.authorization;
@@ -197,8 +204,12 @@ router.post("/mlp-events", requireAuth, async (req, res): Promise<void> => {
   const gamePoints = Number(req.body.gamePoints ?? 15);
   if (!GAME_POINTS.includes(gamePoints)) { res.status(400).json({ error: "Games are played to 15 or 21" }); return; }
   if (req.body.firstDate && !isDate(req.body.firstDate)) { res.status(400).json({ error: "Invalid date" }); return; }
+  const regularWeeks = optionalInt(req.body.regularWeeks, 1, 30);
+  if (regularWeeks === undefined) { res.status(400).json({ error: "Round-robin weeks must be between 1 and 30" }); return; }
+  const maxTeams = optionalInt(req.body.maxTeams, 2, 64);
+  if (maxTeams === undefined) { res.status(400).json({ error: "Maximum teams must be between 2 and 64" }); return; }
   const [event] = await db.insert(mlpEventsTable).values({
-    clubId, name, gamePoints, firstDate: req.body.firstDate || null,
+    clubId, name, gamePoints, firstDate: req.body.firstDate || null, regularWeeks, maxTeams,
     description: clean(req.body.description), location: clean(req.body.location), startTime: clean(req.body.startTime),
   }).returning();
   res.status(201).json(event);
@@ -225,6 +236,20 @@ router.patch("/mlp-events/:id", requireAuth, async (req, res): Promise<void> => 
     if (b.firstDate && !isDate(b.firstDate)) { res.status(400).json({ error: "Invalid date" }); return; }
     updates.firstDate = b.firstDate || null;
   }
+  if (b.regularWeeks !== undefined) {
+    const v = optionalInt(b.regularWeeks, 1, 30);
+    if (v === undefined) { res.status(400).json({ error: "Round-robin weeks must be between 1 and 30" }); return; }
+    updates.regularWeeks = v;
+  }
+  if (b.maxTeams !== undefined) {
+    const v = optionalInt(b.maxTeams, 2, 64);
+    if (v === undefined) { res.status(400).json({ error: "Maximum teams must be between 2 and 64" }); return; }
+    if (v !== null) {
+      const [c] = await db.select({ count: sql<number>`count(*)::int` }).from(mlpTeamsTable).where(eq(mlpTeamsTable.eventId, event.id));
+      if ((c?.count ?? 0) > v) { res.status(400).json({ error: `There are already ${c.count} teams. Remove a team first or choose a higher maximum.` }); return; }
+    }
+    updates.maxTeams = v;
+  }
   if (Object.keys(updates).length === 0) { res.json(event); return; }
   const [updated] = await db.update(mlpEventsTable).set(updates).where(eq(mlpEventsTable.id, event.id)).returning();
   res.json(updated);
@@ -244,6 +269,10 @@ router.post("/mlp-events/:id/teams", requireAuth, async (req, res): Promise<void
   if (!event) return;
   const [anyTie] = await db.select({ id: mlpTiesTable.id }).from(mlpTiesTable).where(eq(mlpTiesTable.eventId, event.id)).limit(1);
   if (anyTie) { res.status(409).json({ error: "The schedule is already made. Reset it in Settings to add a team." }); return; }
+  if (event.maxTeams != null) {
+    const [c] = await db.select({ count: sql<number>`count(*)::int` }).from(mlpTeamsTable).where(eq(mlpTeamsTable.eventId, event.id));
+    if ((c?.count ?? 0) >= event.maxTeams) { res.status(409).json({ error: `This league is full (${event.maxTeams} teams).` }); return; }
+  }
   const parsed = teamInput(req.body);
   if ("error" in parsed) { res.status(400).json({ error: parsed.error }); return; }
   const [team] = await db.insert(mlpTeamsTable).values({ eventId: event.id, ...parsed.values }).returning();
@@ -284,7 +313,7 @@ router.post("/mlp-events/:id/schedule", requireAuth, async (req, res): Promise<v
   if (teams.length < 2) { res.status(400).json({ error: "Add at least two teams first" }); return; }
   const [anyTie] = await db.select({ id: mlpTiesTable.id }).from(mlpTiesTable).where(eq(mlpTiesTable.eventId, event.id)).limit(1);
   if (anyTie) { res.status(409).json({ error: "The schedule already exists" }); return; }
-  const rounds = roundRobin(teams.map((t) => t.id));
+  const rounds = seasonSchedule(teams.map((t) => t.id), event.regularWeeks);
   const rows = rounds.flatMap((pairs, i) => pairs.map(([a, b]) => ({
     eventId: event.id, stage: "regular", round: i + 1,
     date: event.firstDate ? addDays(event.firstDate, 7 * i) : null, teamAId: a, teamBId: b,
@@ -318,9 +347,9 @@ router.post("/mlp-events/:id/playoffs", requireAuth, async (req, res): Promise<v
   const teams = await eventTeams(event.id);
   const ties = await eventTies(event.id);
   const regular = ties.filter((t) => t.stage === "regular");
-  if (ties.some((t) => t.stage !== "regular")) { res.status(409).json({ error: "The playoffs are already set" }); return; }
+  if (ties.some((t) => t.stage !== "regular")) { res.status(409).json({ error: "Championship week is already set" }); return; }
   if (regular.length === 0 || !regular.every((t) => t.winnerId)) {
-    res.status(400).json({ error: "Enter every regular-season result before starting the playoffs" });
+    res.status(400).json({ error: "Enter every round-robin result before setting up championship week" });
     return;
   }
   const ranked = computeTeamStandings(teams.map((t) => t.id), regular).map((s) => s.teamId);
@@ -365,7 +394,7 @@ router.put("/mlp-ties/:tieId/score", requireAuth, async (req, res): Promise<void
     if (tie.stage === "regular") {
       const [playoff] = await db.select({ id: mlpTiesTable.id }).from(mlpTiesTable)
         .where(and(eq(mlpTiesTable.eventId, event.id), ne(mlpTiesTable.stage, "regular"))).limit(1);
-      if (playoff) { res.status(409).json({ error: "The playoffs have started. Ask a club admin to correct this score." }); return; }
+      if (playoff) { res.status(409).json({ error: "Championship week has started. Ask a club admin to correct this score." }); return; }
     }
   }
 

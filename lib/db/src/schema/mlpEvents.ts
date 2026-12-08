@@ -13,6 +13,8 @@ export const mlpEventsTable = pgTable("mlp_events", {
   format: text("format").notNull().default("league"), // league (tournament to come)
   gamePoints: integer("game_points").notNull().default(15), // rally scoring to 15 or 21
   firstDate: date("first_date"),
+  regularWeeks: integer("regular_weeks"), // round-robin weeks before the championship week; null = each pair meets once
+  maxTeams: integer("max_teams"), // null = no cap
   isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

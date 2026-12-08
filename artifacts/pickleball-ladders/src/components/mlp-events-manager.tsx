@@ -12,7 +12,7 @@ import { Users, ArrowRight } from "lucide-react";
 import { apiFetch } from "@/lib/api-base";
 import { formatSessionDate } from "@/lib/session-ladder-labels";
 
-const emptyForm = { name: "", gamePoints: "15", firstDate: "", startTime: "", location: "" };
+const emptyForm = { name: "", gamePoints: "15", firstDate: "", startTime: "", location: "", regularWeeks: "7", maxTeams: "8" };
 
 export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlug: string }) {
   const { toast } = useToast();
@@ -55,8 +55,8 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
                     {!e.isActive && <Badge variant="secondary" className="text-xs">Hidden</Badge>}
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    {e.teamCount} {e.teamCount === 1 ? "team" : "teams"}
-                    {e.weekCount > 0 ? ` · ${e.weekCount} weeks + playoffs` : " · schedule not made yet"}
+                    {e.maxTeams ? `${e.teamCount} of ${e.maxTeams} teams` : `${e.teamCount} ${e.teamCount === 1 ? "team" : "teams"}`}
+                    {e.weekCount > 0 ? ` · ${e.weekCount} weeks + championship week` : " · schedule not made yet"}
                     {e.firstDate && ` · starts ${formatSessionDate(e.firstDate)}`}
                   </p>
                 </div>
@@ -74,7 +74,7 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
         <CardContent className="space-y-3">
           <p className="text-xs text-muted-foreground">
             Teams of four or more play one match a week: women's doubles, men's doubles and two mixed games, with a singles dreambreaker at 2-2.
-            Every team meets every other team once, then the top four play semi-finals, a final and a bronze match on playoff night.
+            You choose the number of round-robin weeks. After them, the top four play semi-finals, a final and a bronze match in championship week.
           </p>
           <div>
             <Label className="text-xs">Name</Label>
@@ -96,6 +96,14 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
               <Input type="date" className="mt-1" value={form.firstDate} onChange={(e) => set("firstDate")(e.target.value)} data-testid="input-mlp-date" />
             </div>
             <div>
+              <Label className="text-xs">Round-robin weeks</Label>
+              <Input type="number" min="1" max="30" className="mt-1" value={form.regularWeeks} onChange={(e) => set("regularWeeks")(e.target.value)} data-testid="input-mlp-weeks" />
+            </div>
+            <div>
+              <Label className="text-xs">Maximum teams</Label>
+              <Input type="number" min="2" max="64" className="mt-1" value={form.maxTeams} onChange={(e) => set("maxTeams")(e.target.value)} data-testid="input-mlp-max-teams" />
+            </div>
+            <div>
               <Label className="text-xs">Start time (optional)</Label>
               <Input className="mt-1" value={form.startTime} onChange={(e) => set("startTime")(e.target.value)} placeholder="e.g. 7:00 PM" />
             </div>
@@ -104,6 +112,10 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
               <Input className="mt-1" value={form.location} onChange={(e) => set("location")(e.target.value)} placeholder="e.g. Courts 1 to 4" />
             </div>
           </div>
+          <p className="text-xs text-muted-foreground">
+            {form.regularWeeks ? `${form.regularWeeks} round-robin ${form.regularWeeks === "1" ? "week" : "weeks"}, then championship week: ${Number(form.regularWeeks) + 1} weeks in all.` : "Leave the weeks empty to have every team meet every other team once."}
+            {" "}With fewer teams than weeks, teams meet more than once.
+          </p>
           <Button onClick={() => create.mutate()} disabled={create.isPending || !form.name.trim() || !form.firstDate} data-testid="btn-create-mlp">
             {create.isPending ? "Creating..." : "Create league"}
           </Button>

@@ -36,3 +36,7 @@ CREATE TABLE IF NOT EXISTS mlp_ties (
     winner_id uuid,
     updated_at timestamp with time zone NOT NULL DEFAULT now()
 );
+
+-- Number of round-robin weeks and maximum number of teams (added after the first version).
+ALTER TABLE mlp_events ADD COLUMN IF NOT EXISTS regular_weeks integer;
+ALTER TABLE mlp_events ADD COLUMN IF NOT EXISTS max_teams integer;

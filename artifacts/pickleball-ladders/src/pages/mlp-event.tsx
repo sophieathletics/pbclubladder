@@ -96,7 +96,8 @@ function EventView({ data }: { data: View }) {
         <div className="flex flex-wrap gap-2 mt-2">
           <Badge>MLP league</Badge>
           <Badge variant="outline">Rally scoring to {event.gamePoints}</Badge>
-          <Badge variant="outline">{teams.length} {teams.length === 1 ? "team" : "teams"}</Badge>
+          <Badge variant="outline">{event.maxTeams ? `${teams.length} of ${event.maxTeams} teams` : `${teams.length} ${teams.length === 1 ? "team" : "teams"}`}</Badge>
+          {event.regularWeeks && <Badge variant="outline">{event.regularWeeks} weeks + championship</Badge>}
           {!event.isActive && <Badge variant="secondary">Hidden from players</Badge>}
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-sm text-muted-foreground">
@@ -154,7 +155,8 @@ function EventView({ data }: { data: View }) {
               <CardContent className="p-4 space-y-2">
                 <p className="font-semibold text-sm">Set up the league</p>
                 <p className="text-sm text-muted-foreground">
-                  1. Add every team in the Teams tab ({teams.length} so far). 2. Create the schedule: each team plays every other team once, one match a week.
+                  1. Add every team in the Teams tab ({teams.length}{event.maxTeams ? ` of ${event.maxTeams}` : ""} so far). 2. Create the schedule: one match a week per team
+                  {event.regularWeeks ? ` over ${event.regularWeeks} weeks.` : ", each team meeting every other team once."}
                 </p>
                 <Button
                   disabled={teams.length < 2}
@@ -163,12 +165,7 @@ function EventView({ data }: { data: View }) {
                 >
                   Create the schedule
                 </Button>
-                {teams.length >= 2 && (
-                  <p className="text-xs text-muted-foreground">
-                    {teams.length} teams: {teams.length % 2 === 0 ? teams.length - 1 : teams.length} weeks, then playoff night.
-                    {teams.length % 2 === 1 && " One team rests each week."}
-                  </p>
-                )}
+                {teams.length >= 2 && <p className="text-xs text-muted-foreground">{schedulePreview(teams.length, event.regularWeeks)}</p>}
               </CardContent>
             </Card>
           )}
@@ -182,11 +179,11 @@ function EventView({ data }: { data: View }) {
                 <p className="font-semibold text-sm">The regular season is complete</p>
                 <p className="text-sm text-muted-foreground">
                   {teams.length >= 4
-                    ? "Start the playoffs: 1st plays 4th and 2nd plays 3rd, then the final and the bronze match."
-                    : "Start the playoffs: the top two teams play the final."}
+                    ? "Set up championship week: 1st plays 4th and 2nd plays 3rd, then the final and the bronze match."
+                    : "Set up championship week: the top two teams play the final."}
                 </p>
-                <Button onClick={() => run(() => apiFetch(`/api/mlp-events/${event.id}/playoffs`, { method: "POST" }), "Playoffs set")} data-testid="btn-mlp-start-playoffs">
-                  Start the playoffs
+                <Button onClick={() => run(() => apiFetch(`/api/mlp-events/${event.id}/playoffs`, { method: "POST" }), "Championship week is set")} data-testid="btn-mlp-start-playoffs">
+                  Set up championship week
                 </Button>
               </CardContent>
             </Card>
@@ -194,7 +191,7 @@ function EventView({ data }: { data: View }) {
 
           {playoffs.length > 0 && (
             <section>
-              <WeekHeader title="Playoffs" date={playoffs[0].date} canManage={canManage}
+              <WeekHeader title="Championship week" date={playoffs[0].date} canManage={canManage}
                 onDate={(date) => run(() => apiFetch(`/api/mlp-events/${event.id}/round-date`, { method: "PATCH", body: JSON.stringify({ round: "playoffs", date }) }))} />
               <div className="space-y-3">
                 {["final", "bronze", "semi"].flatMap((stage) => playoffs.filter((t: any) => t.stage === stage).sort((a: any, b: any) => a.round - b.round)).map((t: any) => (
@@ -259,7 +256,7 @@ function EventView({ data }: { data: View }) {
           </Card>
           <p className="text-xs text-muted-foreground mt-2">
             Ranked by matches won, then games won, then points won, over the regular season. Dreambreaker points are not counted.
-            {teams.length >= 4 ? " The top four go to the playoffs." : ""}
+            {teams.length >= 4 ? " The top four go to championship week." : ""}
           </p>
         </TabsContent>
 
@@ -268,7 +265,10 @@ function EventView({ data }: { data: View }) {
           {teams.map((t: any) => (
             <TeamCard key={t.id} team={t} canManage={canManage} locked={ties.length > 0} run={run} mine={memberTeams.includes(t.id)} />
           ))}
-          {canManage && (ties.length === 0 ? (
+          {canManage && ties.length === 0 && event.maxTeams != null && teams.length >= event.maxTeams && (
+            <p className="text-sm text-muted-foreground">This league is full: {teams.length} of {event.maxTeams} teams. Raise the maximum in Settings to add more.</p>
+          )}
+          {canManage && (ties.length > 0 || event.maxTeams == null || teams.length < event.maxTeams) && (ties.length === 0 ? (
             <Card className="border-primary/30">
               <CardHeader className="pb-2"><CardTitle className="text-base">Add a team</CardTitle></CardHeader>
               <CardContent>
@@ -288,6 +288,17 @@ function EventView({ data }: { data: View }) {
       </Tabs>
     </div>
   );
+}
+
+function schedulePreview(teamCount: number, regularWeeks: number | null): string {
+  const full = teamCount % 2 === 0 ? teamCount - 1 : teamCount;
+  const weeks = regularWeeks ?? full;
+  const parts = [`${teamCount} teams, ${weeks} round-robin ${weeks === 1 ? "week" : "weeks"}, then championship week.`];
+  if (weeks > full) parts.push("There are fewer teams than weeks, so some teams meet more than once.");
+  if (weeks < full) parts.push("There are more teams than weeks, so not every team meets every other team.");
+  if (teamCount % 2 === 1) parts.push("With an odd number of teams, one team rests each week.");
+  if (teamCount % 2 === 1 && weeks % full !== 0) parts.push("Teams will not all play the same number of matches.");
+  return parts.join(" ");
 }
 
 function WeekHeader({ title, date, canManage, onDate }: { title: string; date?: string | null; canManage: boolean; onDate: (d: string) => void }) {
@@ -593,6 +604,7 @@ function SettingsPanel({ event, club, hasSchedule, hasPlayoffs, run }: {
   const [f, setF] = useState({
     name: event.name, description: event.description ?? "", location: event.location ?? "", startTime: event.startTime ?? "",
     gamePoints: String(event.gamePoints), firstDate: event.firstDate ?? "",
+    regularWeeks: event.regularWeeks ? String(event.regularWeeks) : "", maxTeams: event.maxTeams ? String(event.maxTeams) : "",
   });
   const set = (k: keyof typeof f) => (v: string) => setF((cur) => ({ ...cur, [k]: v }));
   const patch = (body: any, msg: string) => run(() => apiFetch(`/api/mlp-events/${event.id}`, { method: "PATCH", body: JSON.stringify(body) }), msg);
@@ -623,6 +635,14 @@ function SettingsPanel({ event, club, hasSchedule, hasPlayoffs, run }: {
               <Input type="date" className="mt-1" value={f.firstDate} disabled={hasSchedule} onChange={(e) => set("firstDate")(e.target.value)} />
             </div>
             <div>
+              <Label className="text-xs">Round-robin weeks</Label>
+              <Input type="number" min="1" max="30" className="mt-1" value={f.regularWeeks} disabled={hasSchedule} onChange={(e) => set("regularWeeks")(e.target.value)} placeholder="Each pair once" />
+            </div>
+            <div>
+              <Label className="text-xs">Maximum teams</Label>
+              <Input type="number" min="2" max="64" className="mt-1" value={f.maxTeams} onChange={(e) => set("maxTeams")(e.target.value)} placeholder="No limit" />
+            </div>
+            <div>
               <Label className="text-xs">Start time</Label>
               <Input className="mt-1" value={f.startTime} onChange={(e) => set("startTime")(e.target.value)} />
             </div>
@@ -631,7 +651,10 @@ function SettingsPanel({ event, club, hasSchedule, hasPlayoffs, run }: {
               <Input className="mt-1" value={f.location} onChange={(e) => set("location")(e.target.value)} />
             </div>
           </div>
-          {hasSchedule && <p className="text-xs text-muted-foreground">Change a week's date directly on the Schedule tab.</p>}
+          <p className="text-xs text-muted-foreground">
+            Championship week comes after the round-robin weeks.
+            {hasSchedule && " To change the number of weeks, reset the schedule first. Change a week's date directly on the Schedule tab."}
+          </p>
           <Button size="sm" disabled={!f.name.trim()} onClick={() => patch({ ...f, gamePoints: Number(f.gamePoints) }, "Saved")}>Save</Button>
         </CardContent>
       </Card>
@@ -650,12 +673,12 @@ function SettingsPanel({ event, club, hasSchedule, hasPlayoffs, run }: {
           {hasPlayoffs && (
             <div className="flex items-center justify-between gap-3 flex-wrap border-t pt-3">
               <div>
-                <p className="font-medium text-sm">Reset the playoffs</p>
-                <p className="text-xs text-muted-foreground">Removes the playoff matches and their scores. The regular season stays.</p>
+                <p className="font-medium text-sm">Reset championship week</p>
+                <p className="text-xs text-muted-foreground">Removes the championship matches and their scores. The round-robin weeks stay.</p>
               </div>
-              <Confirm title="Reset the playoffs?" text="The semi-finals, final and bronze match will be deleted with their scores." action="Reset playoffs"
-                onConfirm={() => run(() => apiFetch(`/api/mlp-events/${event.id}/playoffs`, { method: "DELETE" }), "Playoffs reset")}
-                trigger={<Button size="sm" variant="outline">Reset playoffs</Button>} />
+              <Confirm title="Reset championship week?" text="The semi-finals, final and bronze match will be deleted with their scores." action="Reset"
+                onConfirm={() => run(() => apiFetch(`/api/mlp-events/${event.id}/playoffs`, { method: "DELETE" }), "Championship week reset")}
+                trigger={<Button size="sm" variant="outline">Reset</Button>} />
             </div>
           )}
           {hasSchedule && (
