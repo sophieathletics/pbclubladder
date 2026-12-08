@@ -26,7 +26,7 @@ const RATING_DESCRIPTIONS: Record<string, string> = {
 export default function Register() {
   const search = useSearch();
   const params = useMemo(() => new URLSearchParams(search), [search]);
-  const redirectTo = params.get("redirect") || "/ladders";
+  const redirectTo = params.get("redirect") || "/clubs";
   const prefillEmail = params.get("email") || "";
   const loginHref = `/login?redirect=${encodeURIComponent(redirectTo)}${prefillEmail ? `&email=${encodeURIComponent(prefillEmail)}` : ""}`;
   const [firstName, setFirstName] = useState("");

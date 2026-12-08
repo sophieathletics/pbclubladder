@@ -75,7 +75,7 @@ function ChallengeDetailContent() {
       <MainLayout>
         <div className="max-w-2xl mx-auto py-8 px-4 text-center">
           <p>Challenge not found.</p>
-          <Button asChild className="mt-4"><Link href="/dashboard">Back to Dashboard</Link></Button>
+          <Button asChild className="mt-4"><Link href="/my-events">Back to My Events</Link></Button>
         </div>
       </MainLayout>
     );
@@ -94,14 +94,14 @@ function ChallengeDetailContent() {
 
   const handleDecline = () => {
     declineChallenge.mutate({ id: id! }, {
-      onSuccess: () => { toast({ title: "Challenge declined" }); qc.invalidateQueries(); setLocation("/dashboard"); },
+      onSuccess: () => { toast({ title: "Challenge declined" }); qc.invalidateQueries(); setLocation("/my-events"); },
       onError: (err: any) => toast({ title: "Error", description: err?.data?.error, variant: "destructive" }),
     });
   };
 
   const handleCancel = () => {
     cancelChallenge.mutate({ id: id! }, {
-      onSuccess: () => { toast({ title: "Challenge cancelled" }); qc.invalidateQueries(); setLocation("/dashboard"); },
+      onSuccess: () => { toast({ title: "Challenge cancelled" }); qc.invalidateQueries(); setLocation("/my-events"); },
       onError: (err: any) => toast({ title: "Error", description: err?.data?.error, variant: "destructive" }),
     });
   };
@@ -134,7 +134,7 @@ function ChallengeDetailContent() {
     <MainLayout>
       <div className="max-w-2xl mx-auto py-8 px-4">
         <div className="flex items-center gap-2 text-sm text-muted-foreground mb-4">
-          <Link href="/dashboard" className="hover:text-primary">Dashboard</Link>
+          <Link href="/my-events" className="hover:text-primary">My Events</Link>
           <span>/</span>
           <span>Challenge</span>
         </div>

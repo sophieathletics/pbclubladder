@@ -60,12 +60,6 @@ export default function Home() {
     enabled: !!token,
   });
 
-  const { data: myLeagues } = useQuery<any[]>({
-    queryKey: ["my-mlp-events"],
-    queryFn: () => apiFetch<any[]>("/api/my-mlp-events").catch(() => []),
-    enabled: !!token,
-  });
-
   const mySlugs = useMemo(() => new Set((myClubs ?? []).map((m) => m.club?.slug)), [myClubs]);
   // Use the public list for "my clubs" too: it carries event counts and leaves out suspended clubs.
   const mine = useMemo(() => (clubs ?? []).filter((c) => mySlugs.has(c.slug)), [clubs, mySlugs]);
@@ -102,29 +96,22 @@ export default function Home() {
           </div>
         </section>
 
-        {(myLeagues?.length ?? 0) > 0 && !q && (
+        {token && !q && (
           <section className="max-w-3xl mx-auto w-full px-1">
-            <h2 className="text-xl font-bold mb-3">Your leagues</h2>
-            <div className="grid sm:grid-cols-2 gap-3">
-              {myLeagues!.map((l) => (
-                <Link key={`${l.id}-${l.teamName}`} href={`/mlp/${l.id}`} data-testid={`home-league-${l.id}`}>
-                  <Card className="h-full border-primary/40 hover:border-primary transition-colors cursor-pointer">
-                    <CardContent className="p-4 flex items-center gap-4">
-                      <div className="w-12 h-12 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                        <CalendarDays className="w-6 h-6" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <h3 className="font-semibold text-foreground truncate">{l.name}</h3>
-                        <p className="text-xs text-muted-foreground mt-1 truncate">
-                          {l.clubName} · {l.isCaptain ? "Captain of" : "Team"} {l.teamName}
-                        </p>
-                      </div>
-                      <ArrowRight className="w-4 h-4 text-muted-foreground shrink-0" />
-                    </CardContent>
-                  </Card>
-                </Link>
-              ))}
-            </div>
+            <Link href="/my-events" data-testid="home-my-events">
+              <Card className="border-primary/40 hover:border-primary transition-colors cursor-pointer">
+                <CardContent className="p-4 flex items-center gap-4">
+                  <div className="w-12 h-12 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                    <CalendarDays className="w-6 h-6" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-semibold text-foreground">My Events</h3>
+                    <p className="text-xs text-muted-foreground mt-1">Your ladders and leagues, next matches and scores.</p>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-muted-foreground shrink-0" />
+                </CardContent>
+              </Card>
+            </Link>
           </section>
         )}
 

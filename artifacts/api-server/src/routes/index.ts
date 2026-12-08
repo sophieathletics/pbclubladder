@@ -15,6 +15,7 @@ import adminRouter from "./admin";
 import clubsRouter from "./clubs";
 import sessionLaddersRouter from "./sessionLadders";
 import mlpEventsRouter from "./mlpEvents";
+import myEventsRouter from "./myEvents";
 import cronRouter from "./cron";
 
 const router: IRouter = Router();
@@ -35,6 +36,7 @@ router.use(adminRouter);
 router.use(clubsRouter);
 router.use(sessionLaddersRouter);
 router.use(mlpEventsRouter);
+router.use(myEventsRouter);
 router.use(cronRouter);
 
 export default router;

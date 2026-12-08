@@ -51,22 +51,10 @@ export function Navbar() {
       <Link href="/clubs" className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-clubs">
         Clubs
       </Link>
-      <Link href="/ladders" className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-ladders">
-        Join a Ladder
-      </Link>
-      <Link href="/leaderboard" className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-leaderboard">
-        Leaderboard
-      </Link>
       {player && (
         <>
-          <Link href="/dashboard" className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-dashboard">
-            Dashboard
-          </Link>
-          <Link href="/team" className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-team">
-            My Team
-          </Link>
-          <Link href="/challenge" className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-challenge">
-            Challenge
+          <Link href="/my-events" className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-my-events">
+            My Events
           </Link>
           {managedClubs.length === 1 && (
             <Link href={`/clubs/${managedClubs[0].slug}/manage`} className="text-sm font-medium hover:text-primary transition-colors" data-testid="link-manage-club">

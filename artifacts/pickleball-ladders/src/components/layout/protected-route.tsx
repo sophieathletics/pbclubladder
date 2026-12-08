@@ -21,7 +21,7 @@ export function ProtectedRoute({ children, adminOnly = false }: ProtectedRoutePr
       if (error || !player) {
         setLocation("/login");
       } else if (adminOnly && player.role !== "admin") {
-        setLocation("/dashboard");
+        setLocation("/my-events");
       }
     }
   }, [isLoading, error, player, setLocation, adminOnly]);

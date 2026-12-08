@@ -31,6 +31,7 @@ import ClubProfile from "@/pages/club-profile";
 import ClubManage from "@/pages/club-manage";
 import SessionLadderPage from "@/pages/session-ladder";
 import MlpEventPage from "@/pages/mlp-event";
+import MyEvents from "@/pages/my-events";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -65,6 +66,7 @@ function Router() {
       <Route path="/verify-email" component={VerifyEmail} />
       <Route path="/weekly/:id" component={SessionLadderPage} />
       <Route path="/mlp/:id" component={MlpEventPage} />
+      <Route path="/my-events" component={MyEvents} />
       <Route path="/clubs/apply" component={ClubApply} />
       <Route path="/clubs/:slug/manage" component={ClubManage} />
       <Route path="/clubs/:slug" component={ClubProfile} />

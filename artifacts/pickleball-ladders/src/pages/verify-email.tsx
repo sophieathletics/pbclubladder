@@ -59,7 +59,7 @@ export default function VerifyEmail() {
             <h1 className="text-2xl font-black mb-2">Verification failed</h1>
             <p className="text-muted-foreground">{message}</p>
             <p className="text-sm text-muted-foreground mt-3">
-              Go to your <a href="/dashboard" className="text-primary underline">dashboard</a> to request a new link.
+              Go to your <a href="/my-events" className="text-primary underline">events page</a> to request a new link.
             </p>
           </>
         )}

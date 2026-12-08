@@ -11,7 +11,7 @@ import { useAuth } from "@/lib/auth-context";
 export default function Login() {
   const search = useSearch();
   const params = useMemo(() => new URLSearchParams(search), [search]);
-  const redirectTo = params.get("redirect") || "/dashboard";
+  const redirectTo = params.get("redirect") || "/my-events";
   const prefillEmail = params.get("email") || "";
   const registerHref = `/register?redirect=${encodeURIComponent(redirectTo)}${prefillEmail ? `&email=${encodeURIComponent(prefillEmail)}` : ""}`;
   const [email, setEmail] = useState(prefillEmail);
@@ -41,9 +41,9 @@ export default function Login() {
               headers: { Authorization: `Bearer ${data.token}` },
             });
             const teams = await res.json();
-            setLocation(Array.isArray(teams) && teams.length > 0 ? "/dashboard" : "/ladders");
+            setLocation("/my-events");
           } catch {
-            setLocation("/dashboard");
+            setLocation("/my-events");
           }
         },
         onError: (err: any) => {

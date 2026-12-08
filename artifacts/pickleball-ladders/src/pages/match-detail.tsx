@@ -49,7 +49,7 @@ function MatchDetailContent() {
     <MainLayout>
       <div className="max-w-2xl mx-auto py-8 px-4 text-center">
         <p>Match not found.</p>
-        <Button asChild className="mt-4"><Link href="/dashboard">Back to Dashboard</Link></Button>
+        <Button asChild className="mt-4"><Link href="/my-events">Back to My Events</Link></Button>
       </div>
     </MainLayout>
   );
@@ -147,7 +147,7 @@ function MatchDetailContent() {
     <MainLayout>
       <div className="max-w-2xl mx-auto py-8 px-4">
         <div className="flex items-center gap-2 text-sm text-muted-foreground mb-4">
-          <Link href="/dashboard" className="hover:text-primary">Dashboard</Link>
+          <Link href="/my-events" className="hover:text-primary">My Events</Link>
           <span>/</span>
           {c && <><Link href={`/challenges/${c.id}`} className="hover:text-primary">Challenge</Link><span>/</span></>}
           <span>Match</span>
