@@ -44,7 +44,7 @@ export default function Clubs() {
           </div>
           <h1 className="text-3xl font-bold mb-2">Find a Club</h1>
           <p className="text-muted-foreground">
-            Join a club to access their ladders and start competing.
+            Open your club's page to see its events and sign up.
           </p>
         </div>
 
@@ -104,7 +104,7 @@ export default function Clubs() {
                       </span>
                       <span className="flex items-center gap-1">
                         <Trophy className="w-3.5 h-3.5" />
-                        {club.ladderCount ?? 0} active ladders
+                        {(club.eventCount ?? 0) === 1 ? "1 event open" : `${club.eventCount ?? 0} events open`}
                       </span>
                     </div>
                   </div>

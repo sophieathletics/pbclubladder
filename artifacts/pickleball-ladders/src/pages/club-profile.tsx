@@ -154,16 +154,24 @@ export default function ClubProfile() {
           </div>
         </div>
 
+        <h2 className="text-lg font-bold mb-3">Events</h2>
+        {visibleWeekly.length === 0 && (club.ladders?.length ?? 0) === 0 && (
+          <Card>
+            <CardContent className="p-8 text-center text-muted-foreground">
+              No events open right now. Check back soon.
+            </CardContent>
+          </Card>
+        )}
         {visibleWeekly.length > 0 && (
           <>
-            <h2 className="text-lg font-bold mb-3">Weekly Ladders</h2>
-            <div className="space-y-3 mb-8">
+            <div className="space-y-3 mb-3">
               {visibleWeekly.map((l: any) => (
                 <Card key={l.id} className="hover:border-primary/40 transition-colors">
                   <CardContent className="p-5 flex flex-col sm:flex-row sm:items-center gap-4">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <h3 className="font-semibold">{l.name}</h3>
+                        <Badge className="text-[10px]">Weekly ladder</Badge>
                         <Badge variant="outline" className="text-[10px]">{PARTNER_LABEL[l.partnerMode]}</Badge>
                         <Badge variant="outline" className="text-[10px]">{COURT_LABEL[l.courtMode]}</Badge>
                       </div>
@@ -178,9 +186,9 @@ export default function ClubProfile() {
                         )}
                       </div>
                     </div>
-                    <Button asChild variant="outline" size="sm" className="shrink-0">
+                    <Button asChild variant={l.signupOpen ? "default" : "outline"} size="sm" className="shrink-0" data-testid={`btn-event-weekly-${l.id}`}>
                       <Link href={`/weekly/${l.id}`}>
-                        {l.signupOpen ? "View & sign up" : "View"} <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                        {l.signupOpen ? "Sign up" : "View"} <ArrowRight className="w-3.5 h-3.5 ml-1" />
                       </Link>
                     </Button>
                   </CardContent>
@@ -190,15 +198,7 @@ export default function ClubProfile() {
           </>
         )}
 
-        {/* Ladders */}
-        <h2 className="text-lg font-bold mb-3">Challenge Ladders</h2>
-        {club.ladders?.length === 0 ? (
-          <Card>
-            <CardContent className="p-8 text-center text-muted-foreground">
-              No active ladders yet.
-            </CardContent>
-          </Card>
-        ) : (
+        {(club.ladders?.length ?? 0) > 0 && (
           <div className="space-y-3">
             {club.ladders?.map((ladder: any) => (
               <Card key={ladder.id} className="hover:border-primary/40 transition-colors">
@@ -206,6 +206,7 @@ export default function ClubProfile() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="font-semibold">{ladder.name}</h3>
+                      <Badge className="text-[10px]">Challenge ladder</Badge>
                       <Badge variant="outline" className="text-[10px]">{catLabel[ladder.category ?? "coed"]}</Badge>
                     </div>
                     <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1.5 text-xs text-muted-foreground">
@@ -223,11 +224,16 @@ export default function ClubProfile() {
                       )}
                     </div>
                   </div>
-                  <Button asChild variant="outline" size="sm" className="shrink-0">
-                    <Link href={`/leaderboard?ladder=${ladder.id}`}>
-                      Standings <ArrowRight className="w-3.5 h-3.5 ml-1" />
-                    </Link>
-                  </Button>
+                  <div className="flex gap-2 shrink-0">
+                    <Button asChild variant="outline" size="sm">
+                      <Link href={`/leaderboard?ladder=${ladder.id}`}>Standings</Link>
+                    </Button>
+                    <Button asChild size="sm" data-testid={`btn-event-ladder-${ladder.id}`}>
+                      <Link href={player ? `/team?ladder=${ladder.id}` : "/register"}>
+                        Sign up <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                      </Link>
+                    </Button>
+                  </div>
                 </CardContent>
               </Card>
             ))}

@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import express from "express";
-import { db, clubsTable, clubMembersTable, laddersTable, seasonsTable, teamsTable, playersTable } from "@workspace/db";
+import { db, clubsTable, clubMembersTable, laddersTable, seasonsTable, teamsTable, playersTable, sessionLaddersTable } from "@workspace/db";
 import { eq, and, asc, sql, inArray } from "drizzle-orm";
 import { requireAuth, requireAdmin, isClubAdmin } from "../lib/auth";
 import { enrichLadder } from "./ladders";
@@ -28,7 +28,11 @@ router.get("/clubs", async (req, res): Promise<void> => {
     const [memberCount] = await db.select({ count: sql<number>`count(*)::int` })
       .from(clubMembersTable)
       .where(eq(clubMembersTable.clubId, club.id));
-    return { ...publicClub(club), ladderCount: ladderCount?.count ?? 0, memberCount: memberCount?.count ?? 0 };
+    const [weeklyCount] = await db.select({ count: sql<number>`count(*)::int` })
+      .from(sessionLaddersTable)
+      .where(and(eq(sessionLaddersTable.clubId, club.id), eq(sessionLaddersTable.isActive, true)));
+    const ladders = ladderCount?.count ?? 0;
+    return { ...publicClub(club), ladderCount: ladders, eventCount: ladders + (weeklyCount?.count ?? 0), memberCount: memberCount?.count ?? 0 };
   }));
 
   res.json(enriched);
