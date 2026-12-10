@@ -80,7 +80,7 @@ export default function Clubs() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-3 mb-1">
                       {club.logoUrl ? (
-                        <img src={club.logoUrl} alt={club.name} className="w-8 h-8 rounded-full object-cover" />
+                        <img src={club.logoUrl} alt={club.name} className="w-14 h-14 rounded-lg object-contain bg-white border shrink-0" />
                       ) : (
                         <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center">
                           <Trophy className="w-4 h-4 text-primary" />

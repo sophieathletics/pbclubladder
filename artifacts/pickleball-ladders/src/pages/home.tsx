@@ -19,7 +19,7 @@ function ClubCard({ club, mine }: { club: any; mine?: boolean }) {
       <Card className={`h-full transition-colors cursor-pointer ${mine ? "border-primary/40 hover:border-primary" : "hover:border-primary/40"}`}>
         <CardContent className="p-4 flex items-center gap-4">
           {club.logoUrl ? (
-            <img src={club.logoUrl} alt="" className="w-12 h-12 rounded-lg object-cover shrink-0" />
+            <img src={club.logoUrl} alt="" className="w-14 h-14 rounded-lg object-contain bg-white border shrink-0" />
           ) : (
             <div className="w-12 h-12 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
               <Trophy className="w-6 h-6" />

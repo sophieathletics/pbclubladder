@@ -319,21 +319,51 @@ function ClubManageContent() {
 }
 
 // Shrinks the chosen picture in the browser (longest side 400 px) so any phone photo or large logo fits.
+// Cuts the empty margin around the logo, then saves it large enough to stay
+// sharp on high-density screens (and under the server's 400 KB limit).
 function shrinkImage(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = () => {
-      const scale = Math.min(1, 400 / Math.max(img.width, img.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      const ctx = canvas.getContext("2d")!;
-      const png = file.type === "image/png";
-      if (!png) { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, canvas.width, canvas.height); }
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       URL.revokeObjectURL(url);
-      resolve(png ? canvas.toDataURL("image/png") : canvas.toDataURL("image/jpeg", 0.9));
+      try {
+        const png = file.type === "image/png";
+        const pre = Math.min(1, 2000 / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * pre));
+        const h = Math.max(1, Math.round(img.height * pre));
+        const src = document.createElement("canvas");
+        src.width = w; src.height = h;
+        const sctx = src.getContext("2d")!;
+        sctx.drawImage(img, 0, 0, w, h);
+        const d = sctx.getImageData(0, 0, w, h).data;
+        const bg = [d[0], d[1], d[2], d[3]];
+        const isBg = (i: number) => d[i + 3] < 16 || (bg[3] >= 16
+          && Math.abs(d[i] - bg[0]) < 20 && Math.abs(d[i + 1] - bg[1]) < 20 && Math.abs(d[i + 2] - bg[2]) < 20);
+        let x0 = w, y0 = h, x1 = -1, y1 = -1;
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          if (!isBg((y * w + x) * 4)) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        }
+        if (x1 < x0 || y1 < y0) { x0 = 0; y0 = 0; x1 = w - 1; y1 = h - 1; }
+        const pad = Math.round(Math.max(x1 - x0, y1 - y0) * 0.04);
+        x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad);
+        x1 = Math.min(w - 1, x1 + pad); y1 = Math.min(h - 1, y1 + pad);
+        const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+        let out = "";
+        for (const max of [800, 600, 400, 300]) {
+          const scale = Math.min(1, max / Math.max(cw, ch));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(cw * scale));
+          canvas.height = Math.max(1, Math.round(ch * scale));
+          const ctx = canvas.getContext("2d")!;
+          ctx.imageSmoothingQuality = "high";
+          if (!png) { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+          ctx.drawImage(src, x0, y0, cw, ch, 0, 0, canvas.width, canvas.height);
+          out = png ? canvas.toDataURL("image/png") : canvas.toDataURL("image/jpeg", 0.92);
+          if (out.length < 500_000) break;
+        }
+        resolve(out);
+      } catch { reject(new Error("That file could not be read as an image")); }
     };
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("That file could not be read as an image")); };
     img.src = url;
@@ -363,7 +393,7 @@ function LogoUploader({ club }: { club: any }) {
       <Label className="text-xs">Logo</Label>
       <div className="mt-1 flex items-center gap-3">
         {club.logoUrl
-          ? <img src={club.logoUrl} alt="" className="w-16 h-16 rounded-xl object-contain border bg-white" data-testid="club-logo-preview" />
+          ? <img src={club.logoUrl} alt="" className="w-24 h-24 rounded-xl object-contain border bg-white" data-testid="club-logo-preview" />
           : <div className="w-16 h-16 rounded-xl border border-dashed flex items-center justify-center text-[10px] text-muted-foreground">No logo</div>}
         <div className="flex gap-2 flex-wrap">
           <Button asChild variant="outline" size="sm" disabled={busy}>
@@ -377,7 +407,7 @@ function LogoUploader({ club }: { club: any }) {
           )}
         </div>
       </div>
-      <p className="text-xs text-muted-foreground mt-1">PNG or JPG. A square image works best. It is saved as soon as you choose it.</p>
+      <p className="text-xs text-muted-foreground mt-1">PNG or JPG. Empty space around the logo is trimmed automatically. It is saved as soon as you choose it.</p>
     </div>
   );
 }

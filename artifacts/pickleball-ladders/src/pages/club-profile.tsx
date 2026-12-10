@@ -126,7 +126,7 @@ export default function ClubProfile() {
         {/* Club header */}
         <div className="flex items-start gap-4 mb-8">
           {club.logoUrl ? (
-            <img src={club.logoUrl} alt={club.name} className="w-16 h-16 rounded-xl object-contain bg-white shrink-0" />
+            <img src={club.logoUrl} alt={club.name} className="w-24 h-24 rounded-xl object-contain bg-white border shrink-0" />
           ) : (
             <div className="w-16 h-16 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
               <Trophy className="w-8 h-8 text-primary" />
