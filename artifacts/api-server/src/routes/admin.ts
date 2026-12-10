@@ -1,8 +1,8 @@
 import { Router, type IRouter } from "express";
 import express from "express";
-import { db, playersTable, teamsTable, matchResultsTable, matchesTable, matchScoresTable, seasonsTable, ladderStandingsTable, challengesTable, laddersTable } from "@workspace/db";
-import { eq, and, sql, ilike, or } from "drizzle-orm";
-import { requireAdmin } from "../lib/auth";
+import { db, playersTable, teamsTable, matchResultsTable, matchesTable, matchScoresTable, seasonsTable, ladderStandingsTable, challengesTable, laddersTable, clubsTable, inactivityDropsTable } from "@workspace/db";
+import { eq, and, sql, ilike, or, desc, inArray } from "drizzle-orm";
+import { requireAdmin, requireAuth, isClubAdmin } from "../lib/auth";
 import { sanitizePlayer } from "./auth";
 import { applyMatchResult } from "../lib/ladder";
 import { sendDisputeResolvedEmail, sendAdminRemovedTeamEmail } from "../lib/email";
@@ -104,6 +104,52 @@ router.post("/admin/players/:id/deactivate", requireAdmin, async (req, res): Pro
   res.json({ success: true, message: "Player deactivated" });
 });
 
+// ── Club admins: challenge ladder disputes, inactivity and team removal, for their own club only ──
+
+async function clubIdOfSeason(seasonId: string | null | undefined): Promise<string | null> {
+  if (!seasonId) return null;
+  const [row] = await db.select({ clubId: laddersTable.clubId }).from(seasonsTable)
+    .innerJoin(laddersTable, eq(seasonsTable.ladderId, laddersTable.id)).where(eq(seasonsTable.id, seasonId)).limit(1);
+  return row?.clubId ?? null;
+}
+
+async function clubSeasonIds(clubId: string): Promise<string[]> {
+  const rows = await db.select({ id: seasonsTable.id }).from(seasonsTable)
+    .innerJoin(laddersTable, eq(seasonsTable.ladderId, laddersTable.id)).where(eq(laddersTable.clubId, clubId));
+  return rows.map((r) => r.id);
+}
+
+async function managedClub(req: express.Request, res: express.Response) {
+  const slug = Array.isArray(req.params.slug) ? req.params.slug[0] : req.params.slug;
+  const [club] = await db.select().from(clubsTable).where(eq(clubsTable.slug, slug)).limit(1);
+  if (!club) { res.status(404).json({ error: "Club not found" }); return null; }
+  if (!(await isClubAdmin((req as any).player, club.id))) { res.status(403).json({ error: "Not an admin of this club" }); return null; }
+  return club;
+}
+
+router.get("/clubs/:slug/disputes", requireAuth, async (req, res): Promise<void> => {
+  const club = await managedClub(req, res);
+  if (!club) return;
+  const seasonIds = await clubSeasonIds(club.id);
+  if (seasonIds.length === 0) { res.json([]); return; }
+  const rows = await db.select({ result: matchResultsTable, match: matchesTable }).from(matchResultsTable)
+    .innerJoin(matchesTable, eq(matchResultsTable.matchId, matchesTable.id))
+    .innerJoin(challengesTable, eq(matchesTable.challengeId, challengesTable.id))
+    .where(and(sql`${matchResultsTable.disputeReason} IS NOT NULL`, eq(matchResultsTable.disputeResolved, false), inArray(challengesTable.seasonId, seasonIds)));
+  res.json(await Promise.all(rows.map(async (r) => ({ matchResult: r.result, match: await enrichMatch(r.match) }))));
+});
+
+router.get("/clubs/:slug/inactivity", requireAuth, async (req, res): Promise<void> => {
+  const club = await managedClub(req, res);
+  if (!club) return;
+  const seasonIds = await clubSeasonIds(club.id);
+  if (seasonIds.length === 0) { res.json([]); return; }
+  const drops = await db.select({ drop: inactivityDropsTable, teamName: teamsTable.teamName }).from(inactivityDropsTable)
+    .leftJoin(teamsTable, eq(inactivityDropsTable.teamId, teamsTable.id))
+    .where(inArray(inactivityDropsTable.seasonId, seasonIds)).orderBy(desc(inactivityDropsTable.droppedAt)).limit(50);
+  res.json(drops.map((d) => ({ ...d.drop, teamName: d.teamName ?? "Unknown team" })));
+});
+
 router.get("/admin/disputes", requireAdmin, async (req, res): Promise<void> => {
   const resolved = req.query.resolved === "true";
 
@@ -122,7 +168,7 @@ router.get("/admin/disputes", requireAdmin, async (req, res): Promise<void> => {
   res.json(enriched);
 });
 
-router.post("/admin/disputes/:id/resolve", requireAdmin, async (req, res): Promise<void> => {
+router.post("/admin/disputes/:id/resolve", requireAuth, async (req, res): Promise<void> => {
   const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const { action, correctedGames, winnerTeamId } = req.body;
 
@@ -144,6 +190,11 @@ router.post("/admin/disputes/:id/resolve", requireAdmin, async (req, res): Promi
   }
 
   const [challenge] = await db.select().from(challengesTable).where(eq(challengesTable.id, match.challengeId)).limit(1);
+  // The platform owner, or an admin of the club this match belongs to.
+  if (!(await isClubAdmin((req as any).player, await clubIdOfSeason(challenge?.seasonId)))) {
+    res.status(403).json({ error: "Not an admin of this club" });
+    return;
+  }
 
   if (action === "cancel") {
     await db.update(matchResultsTable).set({ disputeResolved: true, confirmedAt: new Date() }).where(eq(matchResultsTable.matchId, id));
@@ -299,13 +350,18 @@ router.get("/admin/roster", requireAdmin, async (_req, res): Promise<void> => {
   res.json(roster);
 });
 
-router.post("/admin/teams/:id/remove", requireAdmin, express.json(), async (req, res): Promise<void> => {
+router.post("/admin/teams/:id/remove", requireAuth, express.json(), async (req, res): Promise<void> => {
   const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  const refundFlag = (req.body?.refund ?? false) === true;
+  // Refunds come out of the platform's account, so only the platform owner can issue one.
+  const refundFlag = (req.body?.refund ?? false) === true && (req as any).player.role === "admin";
 
   const [team] = await db.select().from(teamsTable).where(eq(teamsTable.id, id)).limit(1);
   if (!team) {
     res.status(404).json({ error: "Team not found" });
+    return;
+  }
+  if (!(await isClubAdmin((req as any).player, await clubIdOfSeason(team.seasonId)))) {
+    res.status(403).json({ error: "Not an admin of this club" });
     return;
   }
   if (team.withdrawnAt) {

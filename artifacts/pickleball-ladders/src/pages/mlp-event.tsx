@@ -85,6 +85,51 @@ export default function MlpEventPage() {
   );
 }
 
+// Final placings: a podium for the top three, then the rest of the field.
+function Podium({ placings, nameOf, teams, mine }: { placings: any[]; nameOf: Map<string, string>; teams: any[]; mine: string[] }) {
+  const at = (n: number) => placings.find((p) => p.place === n);
+  const firstNames = (teamId: string) => (teams.find((t) => t.id === teamId)?.players ?? []).map((p: any) => p.firstName).filter(Boolean).join(", ");
+  const steps = [
+    { place: 2, medal: "🥈", label: "2nd", height: "h-16", box: "from-slate-200 to-slate-100 border-slate-300", order: "order-2 sm:order-1" },
+    { place: 1, medal: "🥇", label: "Champions", height: "h-24", box: "from-amber-300 to-amber-100 border-amber-400", order: "order-1 sm:order-2" },
+    { place: 3, medal: "🥉", label: "3rd", height: "h-10", box: "from-orange-300 to-orange-100 border-orange-300", order: "order-3" },
+  ];
+  const rest = placings.filter((p) => p.place > 3);
+  return (
+    <Card className="mb-3 overflow-hidden" data-testid="mlp-podium">
+      <CardContent className="p-4 sm:p-6">
+        <p className="text-center text-xs font-semibold uppercase tracking-widest text-muted-foreground mb-4">🏆 Final placings 🏆</p>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:items-end">
+          {steps.map((st) => {
+            const p = at(st.place);
+            return (
+              <div key={st.place} className={`${st.order} text-center`}>
+                <div className={st.place === 1 ? "text-5xl" : "text-4xl"}>{st.medal}</div>
+                <p className={`mt-1 font-black leading-tight ${st.place === 1 ? "text-xl" : "text-base"} ${p && mine.includes(p.teamId) ? "text-primary" : ""}`}>
+                  {p ? nameOf.get(p.teamId) : <span className="font-normal text-muted-foreground text-sm">To be decided</span>}
+                </p>
+                {p && <p className="text-xs text-muted-foreground">{firstNames(p.teamId)}</p>}
+                <div className={`mt-2 ${st.height} rounded-t-lg border bg-gradient-to-b ${st.box} hidden sm:flex items-center justify-center`}>
+                  <span className="text-xs font-bold uppercase tracking-wide text-black/60">{st.label}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        {rest.length > 0 && (
+          <ol className="mt-4 pt-3 border-t grid sm:grid-cols-2 gap-x-6 gap-y-1 text-sm">
+            {rest.map((pl) => (
+              <li key={pl.teamId} className={mine.includes(pl.teamId) ? "font-bold" : ""}>
+                <span className="inline-block w-10 text-muted-foreground">{ordinal(pl.place)}</span>{nameOf.get(pl.teamId)}
+              </li>
+            ))}
+          </ol>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 // Club admins only: look at the league the way a captain, a teammate or a visitor sees it.
 function ViewAsBar({ data, viewAs, setViewAs }: { data: View; viewAs: { as: string; team: string }; setViewAs: (v: { as: string; team: string }) => void }) {
   const all: any[] = [...(data.teams ?? []), ...(data.waitlist ?? [])];
@@ -327,20 +372,7 @@ function EventView({ data }: { data: View }) {
 
           {playoffs.length > 0 && (
             <section>
-              {(data.placings ?? []).length > 0 && (
-                <Card className="mb-3">
-                  <CardContent className="p-4">
-                    <p className="font-semibold text-sm mb-2">Final placings</p>
-                    <ol className="grid sm:grid-cols-2 gap-x-6 gap-y-1 text-sm">
-                      {data.placings.map((pl: any) => (
-                        <li key={pl.teamId} className={memberTeams.includes(pl.teamId) ? "font-bold" : ""}>
-                          <span className="inline-block w-10 text-muted-foreground">{ordinal(pl.place)}</span>{nameOf.get(pl.teamId)}
-                        </li>
-                      ))}
-                    </ol>
-                  </CardContent>
-                </Card>
-              )}
+              {(data.placings ?? []).length > 0 && <Podium placings={data.placings} nameOf={nameOf} teams={teams} mine={memberTeams} />}
               <WeekHeader title="Championship day" date={playoffs[0].date} canManage={canManage}
                 onDate={(date) => run(() => apiFetch(`/api/mlp-events/${event.id}/round-date`, { method: "PATCH", body: JSON.stringify({ round: "playoffs", date }) }))} />
               <div className="space-y-3">

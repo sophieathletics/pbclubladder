@@ -82,7 +82,7 @@ export function Navbar() {
           {player.role === "admin" && (
             <Link href="/admin" className="text-sm font-medium text-destructive hover:text-destructive/80 transition-colors flex items-center gap-1" data-testid="link-admin">
               <Shield className="w-4 h-4" />
-              Admin
+              Platform
             </Link>
           )}
         </>

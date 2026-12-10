@@ -6,6 +6,8 @@ import { ProtectedRoute } from "@/components/layout/protected-route";
 import { LaddersManager } from "@/components/ladders-manager";
 import { SessionLaddersManager } from "@/components/session-ladders-manager";
 import { MlpEventsManager } from "@/components/mlp-events-manager";
+import { ClubChallengeAdmin, RemoveLadderTeamButton } from "@/components/club-challenge-admin";
+import { useGetCurrentPlayer } from "@workspace/api-client-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -173,6 +175,7 @@ function MembersPanel({ slug, members }: { slug: string; members: any[] }) {
 
 function ClubManageContent() {
   const { slug } = useParams<{ slug: string }>();
+  const { data: me } = useGetCurrentPlayer();
   // LaddersManager invalidates every query after a change, which refreshes this one too.
   const { data, isLoading, error } = useQuery<any>({
     queryKey: ["club-manage", slug],
@@ -239,6 +242,7 @@ function ClubManageContent() {
 
           <TabsContent value="ladders">
             <LaddersManager ladders={ladders} clubId={club.id} />
+            {ladders.length > 0 && <ClubChallengeAdmin slug={club.slug} />}
           </TabsContent>
 
           <TabsContent value="weekly">
@@ -273,11 +277,12 @@ function ClubManageContent() {
                                 {[t.player1?.fullName, t.player2?.fullName].filter(Boolean).join(" & ")}
                               </p>
                             </div>
-                            <div className="flex gap-2 shrink-0">
+                            <div className="flex gap-2 shrink-0 items-center">
                               <Badge variant="outline" className="text-xs">{t.status}</Badge>
                               {t.paymentStatus !== "not_required" && (
                                 <Badge variant="outline" className="text-xs">{String(t.paymentStatus).replace(/_/g, " ")}</Badge>
                               )}
+                              {t.status !== "withdrawn" && <RemoveLadderTeamButton team={t} slug={club.slug} canRefund={(me as any)?.role === "admin"} />}
                             </div>
                           </div>
                         ))}
