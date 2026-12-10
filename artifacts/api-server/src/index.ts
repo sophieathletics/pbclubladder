@@ -1,6 +1,7 @@
 import app from "./app";
 import { logger } from "./lib/logger";
 import { pool } from "@workspace/db";
+import { syncClubMembers } from "./lib/clubMembers";
 
 const rawPort = process.env["PORT"];
 
@@ -48,6 +49,8 @@ async function ensureSchema(): Promise<void> {
   }
 }
 await ensureSchema();
+// Existing event participants become club members (add-only).
+syncClubMembers().catch(() => {});
 
 app.listen(port, (err) => {
   if (err) {

@@ -17,8 +17,18 @@ import sessionLaddersRouter from "./sessionLadders";
 import mlpEventsRouter from "./mlpEvents";
 import myEventsRouter from "./myEvents";
 import cronRouter from "./cron";
+import { syncClubMembers } from "../lib/clubMembers";
 
 const router: IRouter = Router();
+
+// After any successful sign-up, team change or login, make sure event participants are club members.
+const JOINS = /^\/(auth\/(register|login)|mlp-|session-ladders|ladders|invitations|teams)/;
+router.use((req, res, next) => {
+  if (req.method !== "GET" && JOINS.test(req.path)) {
+    res.on("finish", () => { if (res.statusCode < 400) syncClubMembers().catch(() => {}); });
+  }
+  next();
+});
 
 router.use(healthRouter);
 router.use(authRouter);

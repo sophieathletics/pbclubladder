@@ -98,10 +98,12 @@ export default function Clubs() {
                           {[club.city, club.state].filter(Boolean).join(", ")}
                         </span>
                       )}
-                      <span className="flex items-center gap-1">
-                        <Users className="w-3.5 h-3.5" />
-                        {club.memberCount ?? 0} members
-                      </span>
+                      {(club.memberCount ?? 0) >= 10 && (
+                        <span className="flex items-center gap-1">
+                          <Users className="w-3.5 h-3.5" />
+                          {club.memberCount} members
+                        </span>
+                      )}
                       <span className="flex items-center gap-1">
                         <Trophy className="w-3.5 h-3.5" />
                         {(club.eventCount ?? 0) === 1 ? "1 event open" : `${club.eventCount ?? 0} events open`}

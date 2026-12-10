@@ -138,7 +138,9 @@ export default function ClubProfile() {
               {(club.city || club.state) && (
                 <span className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />{[club.city, club.state].filter(Boolean).join(", ")}</span>
               )}
-              <span className="flex items-center gap-1"><Users className="w-3.5 h-3.5" />{club.memberCount ?? 0} members</span>
+              {(club.memberCount ?? 0) >= 10 && (
+                <span className="flex items-center gap-1"><Users className="w-3.5 h-3.5" />{club.memberCount} members</span>
+              )}
             </div>
             {club.description && <p className="text-sm text-muted-foreground mt-2">{club.description}</p>}
           </div>
