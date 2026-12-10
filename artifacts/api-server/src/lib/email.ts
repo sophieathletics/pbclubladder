@@ -735,3 +735,24 @@ export async function sendMlpPlacedEmail(to: string, i: MlpLeagueRef & { teamNam
   });
 }
 
+// Each teammate gets their own copy, so players never see each other's email address.
+export async function sendMlpTeammateEmails(to: string[], i: MlpSignupInfo): Promise<void> {
+  for (const email of to) {
+    await sendEmail({
+      fromName: i.clubName,
+      to: email,
+      subject: `You are on team ${i.teamName}: ${i.leagueName}`,
+      html: baseTemplate(
+        `<h2 style="margin:0 0 12px;font-size:20px">You are on a team</h2>
+         <p>${escapeHtml(i.captainName)} is the captain of <strong>${escapeHtml(i.teamName)}</strong>, and you are on the roster for <strong>${escapeHtml(i.leagueName)}</strong> at ${escapeHtml(i.clubName)}.</p>
+         ${mlpWhenHtml(i)}
+         <p style="margin-bottom:0">The roster:</p>
+         ${mlpRosterHtml(i.players)}
+         <p>To see your team and your next match, log in on the site with this email address. If you have no account yet, create one with this same email.</p>
+         <p>Entry fees are handled directly by the club. If you should not be on this team, tell your captain or the club.</p>`,
+        "Open the league", `${APP_URL}/mlp/${i.eventId}`,
+      ),
+    });
+  }
+}
+

@@ -7,7 +7,7 @@ import { eq, and, asc, desc, inArray, ne, sql } from "drizzle-orm";
 import {
   sendMlpSignupConfirmationEmail, sendMlpSignupAdminEmail, sendMlpTeamLeftAdminEmail,
   sendMlpSpotOpenedEmail, sendMlpSpotFilledAdminEmail,
-  sendMlpFreeAgentAdminEmail, sendMlpTeamInviteEmail, sendMlpInviteAnswerEmail, sendMlpPlacedEmail,
+  sendMlpFreeAgentAdminEmail, sendMlpTeamInviteEmail, sendMlpInviteAnswerEmail, sendMlpPlacedEmail, sendMlpTeammateEmails,
 } from "../lib/email";
 import { requireAuth, isClubAdmin, parseToken } from "../lib/auth";
 import {
@@ -156,6 +156,18 @@ async function forfeitWithdrawn(eventId: string): Promise<boolean> {
 
 const clubNameOf = async (clubId: string) =>
   (await db.select({ name: clubsTable.name }).from(clubsTable).where(eq(clubsTable.id, clubId)).limit(1))[0]?.name;
+
+// Tells teammates (not the captain) that they are on a roster. `only` limits it to newly added emails.
+async function emailTeammates(event: Event, team: Team, only?: Set<string>): Promise<void> {
+  const players = teamPlayers(team);
+  const to = players.filter((p) => !p.isCaptain && p.email && (!only || only.has(p.email))).map((p) => p.email!);
+  if (to.length === 0) return;
+  await sendMlpTeammateEmails(to, {
+    eventId: event.id, leagueName: event.name, clubName: (await clubNameOf(event.clubId)) ?? "the club", teamName: team.name,
+    captainName: team.captainName ?? "Your captain", players,
+    firstDate: event.firstDate, startTime: event.startTime, location: event.location, teamCount: 0,
+  });
+}
 
 async function clubAdminEmails(clubId: string): Promise<string[]> {
   const rows = await db.select({ email: playersTable.email }).from(clubMembersTable)
@@ -429,6 +441,18 @@ const hasSchedule = async (eventId: string) =>
   (await db.select({ id: mlpTiesTable.id }).from(mlpTiesTable).where(eq(mlpTiesTable.eventId, eventId)).limit(1)).length > 0;
 
 // Returns an error message when no team can be added, otherwise null.
+// A player (matched on email) plays for one team per league, waiting list included.
+// Returns a message naming the players already on another team, otherwise null.
+async function alreadyOnAnotherTeam(eventId: string, players: MlpPlayer[], exceptTeamId?: string): Promise<string | null> {
+  const others = [...await eventTeams(eventId), ...await waitingTeams(eventId)].filter((t) => t.id !== exceptTeamId);
+  const where = new Map<string, string>();
+  for (const t of others) for (const p of teamPlayers(t)) if (p.email) where.set(p.email, t.name);
+  const taken = players.filter((p) => p.email && where.has(p.email));
+  if (taken.length === 0) return null;
+  const list = taken.map((p) => `${p.firstName} ${p.lastName} (${where.get(p.email!)})`).join(", ");
+  return `Already on another team in this league: ${list}. A player can only be on one team per league.`;
+}
+
 const isFull = async (event: Event) => event.maxTeams != null && (await spotCount(event.id)) >= event.maxTeams;
 
 // Returns an error message when a club admin cannot add a team, otherwise null.
@@ -447,6 +471,7 @@ async function fillFromWaitlist(event: Event): Promise<void> {
     const [club] = await db.select({ name: clubsTable.name }).from(clubsTable).where(eq(clubsTable.id, event.clubId)).limit(1);
     const info = { eventId: event.id, leagueName: event.name, clubName: club?.name ?? "the club", teamName: team.name, captainName: team.captainName ?? "the captain" };
     if (team.captainEmail) sendMlpSpotOpenedEmail(team.captainEmail, info).catch(() => {});
+    emailTeammates(event, team).catch(() => {});
     clubAdminEmails(event.clubId).then((to) => sendMlpSpotFilledAdminEmail(to, info)).catch(() => {});
   }
 }
@@ -458,6 +483,8 @@ router.post("/mlp-events/:id/teams", requireAuth, async (req, res): Promise<void
   if (blocked) { res.status(409).json({ error: blocked }); return; }
   const parsed = teamInput(req.body);
   if ("error" in parsed) { res.status(400).json({ error: parsed.error }); return; }
+  const taken = await alreadyOnAnotherTeam(event.id, parsed.values.players);
+  if (taken) { res.status(409).json({ error: taken }); return; }
   const [team] = await db.insert(mlpTeamsTable).values({ eventId: event.id, ...parsed.values }).returning();
   res.status(201).json(team);
 
@@ -469,6 +496,7 @@ router.post("/mlp-events/:id/teams", requireAuth, async (req, res): Promise<void
     firstDate: event.firstDate, startTime: event.startTime, location: event.location,
     teamCount: 0, maxTeams: event.maxTeams, addedByClub: true,
   }).catch(() => {});
+  emailTeammates(event, team).catch(() => {});
 });
 
 // A captain registers their own team. The captain is always the logged-in account.
@@ -494,6 +522,8 @@ router.post("/mlp-events/:id/signup", requireAuth, async (req, res): Promise<voi
   if (everyone.some((t) => t.name.toLowerCase() === parsed.values.name.toLowerCase())) { res.status(409).json({ error: "That team name is already taken in this league." }); return; }
   const short = rosterProblem(parsed.values.players);
   if (short) { res.status(400).json({ error: short }); return; }
+  const taken = await alreadyOnAnotherTeam(event.id, parsed.values.players);
+  if (taken) { res.status(409).json({ error: taken }); return; }
   const [team] = await db.insert(mlpTeamsTable).values({ eventId: event.id, ...parsed.values, waitlisted }).returning();
   res.status(201).json(team);
 
@@ -506,6 +536,7 @@ router.post("/mlp-events/:id/signup", requireAuth, async (req, res): Promise<voi
     waitlistPosition: waitlisted ? waiting.length + 1 : null,
   };
   sendMlpSignupConfirmationEmail(email, info).catch(() => {});
+  if (!waitlisted) emailTeammates(event, team).catch(() => {});
   clubAdminEmails(event.clubId).then((to) => sendMlpSignupAdminEmail(to, info)).catch(() => {});
 });
 
@@ -534,11 +565,17 @@ router.patch("/mlp-teams/:teamId", requireAuth, async (req, res): Promise<void> 
   // Captains must keep a playable roster; a club admin may save an incomplete one and finish it later.
   const short = ctx.admin ? null : rosterProblem(parsed.values.players);
   if (short) { res.status(400).json({ error: short }); return; }
+  const taken = await alreadyOnAnotherTeam(ctx.event.id, parsed.values.players, ctx.team.id);
+  if (taken) { res.status(409).json({ error: taken }); return; }
   // Paid ticks follow each player (matched on email); a new player starts as not paid.
   const wasPaid = new Set(teamPlayers(ctx.team).filter((p) => p.paid && p.email).map((p) => p.email));
   const players = parsed.values.players.map((p) => ({ ...p, paid: !!p.email && wasPaid.has(p.email) }));
   const [team] = await db.update(mlpTeamsTable).set({ ...parsed.values, players, paid: allPaid(players) }).where(eq(mlpTeamsTable.id, ctx.team.id)).returning();
   res.json(team);
+  // Players added by this change are told they are on the team (not while it is on the waiting list).
+  const before = new Set(teamPlayers(ctx.team).map((p) => p.email));
+  const added = new Set(players.map((p) => p.email).filter((e): e is string => !!e && !before.has(e)));
+  if (added.size > 0 && !team.waitlisted) emailTeammates(ctx.event, team, added).catch(() => {});
 });
 
 router.delete("/mlp-teams/:teamId", requireAuth, async (req, res): Promise<void> => {
