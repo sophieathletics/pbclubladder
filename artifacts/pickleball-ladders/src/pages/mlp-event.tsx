@@ -340,24 +340,46 @@ function EventView({ data }: { data: View }) {
             </section>
           )}
 
-          {weeks.map((w) => {
-            const weekTies = regular.filter((t: any) => t.round === w);
-            const playing = new Set(weekTies.flatMap((t: any) => [t.teamAId, t.teamBId]));
-            const resting = activeTeams.filter((t: any) => !playing.has(t.id));
+          {(() => {
+            // A match moves to "Past games" once it has a result and its date is behind us.
+            const now = new Date();
+            const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+            const isPast = (t: any) => !!t.winnerId && !!t.date && t.date < today;
+            const weekSection = (w: number, past: boolean) => {
+              const all = regular.filter((t: any) => t.round === w);
+              const weekTies = all.filter((t: any) => isPast(t) === past);
+              if (weekTies.length === 0) return null;
+              const playing = new Set(all.flatMap((t: any) => [t.teamAId, t.teamBId]));
+              const resting = past ? [] : activeTeams.filter((t: any) => !playing.has(t.id));
+              return (
+                <section key={`${past ? "past" : "next"}-${w}`}>
+                  <WeekHeader title={`Week ${w}`} date={all[0]?.date} canManage={canManage}
+                    onDate={(date) => run(() => apiFetch(`/api/mlp-events/${event.id}/round-date`, { method: "PATCH", body: JSON.stringify({ round: w, date }) }))} />
+                  <div className="space-y-3">
+                    {weekTies.map((t: any) => (
+                      <TieCard key={t.id} tie={t} nameOf={nameOf} run={run} myTeams={memberTeams} canManage={canManage}
+                        canScore={canManage || (playoffs.length === 0 && (myTeams.includes(t.teamAId) || myTeams.includes(t.teamBId)))} />
+                    ))}
+                    {resting.length > 0 && <p className="text-sm text-muted-foreground">Resting this week: {resting.map((t: any) => t.name).join(", ")}</p>}
+                  </div>
+                </section>
+              );
+            };
+            const hasPast = regular.some(isPast);
             return (
-              <section key={w}>
-                <WeekHeader title={`Week ${w}`} date={weekTies[0]?.date} canManage={canManage}
-                  onDate={(date) => run(() => apiFetch(`/api/mlp-events/${event.id}/round-date`, { method: "PATCH", body: JSON.stringify({ round: w, date }) }))} />
-                <div className="space-y-3">
-                  {weekTies.map((t: any) => (
-                    <TieCard key={t.id} tie={t} nameOf={nameOf} run={run} myTeams={memberTeams} canManage={canManage}
-                      canScore={canManage || (playoffs.length === 0 && (myTeams.includes(t.teamAId) || myTeams.includes(t.teamBId)))} />
-                  ))}
-                  {resting.length > 0 && <p className="text-sm text-muted-foreground">Resting this week: {resting.map((t: any) => t.name).join(", ")}</p>}
-                </div>
-              </section>
+              <>
+                {weeks.map((w) => weekSection(w, false))}
+                {hasPast && (
+                  <div className="flex items-center gap-3 pt-4" data-testid="mlp-past-games">
+                    <div className="h-px flex-1 bg-border" />
+                    <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Past games</span>
+                    <div className="h-px flex-1 bg-border" />
+                  </div>
+                )}
+                {hasPast && [...weeks].reverse().map((w) => weekSection(w, true))}
+              </>
             );
-          })}
+          })()}
         </TabsContent>
 
         <TabsContent value="standings">
