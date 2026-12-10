@@ -7,7 +7,7 @@ import { eq, and, asc, desc, inArray, ne, sql } from "drizzle-orm";
 import {
   sendMlpSignupConfirmationEmail, sendMlpSignupAdminEmail, sendMlpTeamLeftAdminEmail,
   sendMlpSpotOpenedEmail, sendMlpSpotFilledAdminEmail,
-  sendMlpFreeAgentAdminEmail, sendMlpTeamInviteEmail, sendMlpInviteAnswerEmail, sendMlpPlacedEmail, sendMlpTeammateEmails, sendMlpScoreEnteredEmail,
+  sendMlpFreeAgentAdminEmail, sendMlpTeamInviteEmail, sendMlpInviteAnswerEmail, sendMlpPlacedEmail, sendMlpTeammateEmails, sendMlpScoreEnteredEmail, sendMlpTeamRemovedEmail,
 } from "../lib/email";
 import { requireAuth, isClubAdmin, parseToken } from "../lib/auth";
 import {
@@ -166,6 +166,16 @@ async function emailTeammates(event: Event, team: Team, only?: Set<string>): Pro
     eventId: event.id, leagueName: event.name, clubName: (await clubNameOf(event.clubId)) ?? "the club", teamName: team.name,
     captainName: team.captainName ?? "Your captain", players,
     firstDate: event.firstDate, startTime: event.startTime, location: event.location, teamCount: 0,
+  });
+}
+
+// Every player on a team that leaves a league gets a confirmation, whoever removed it.
+async function emailTeamRemoved(event: Event, team: Team, by: "club" | "captain", midSeason: boolean): Promise<void> {
+  const to = [...new Set([team.captainEmail, ...teamPlayers(team).map((p) => p.email)].filter((e): e is string => !!e))];
+  if (to.length === 0) return;
+  await sendMlpTeamRemovedEmail(to, {
+    leagueName: event.name, clubName: await clubNameOf(event.clubId), teamName: team.name, by,
+    captainName: team.captainName ?? "the captain", midSeason, wasWaiting: team.waitlisted, adminEmails: await clubAdminEmails(event.clubId),
   });
 }
 
@@ -658,6 +668,7 @@ router.delete("/mlp-teams/:teamId", requireAuth, async (req, res): Promise<void>
   await db.delete(mlpTeamsTable).where(eq(mlpTeamsTable.id, ctx.team.id));
   if (!ctx.team.waitlisted) await fillFromWaitlist(ctx.event);
   res.json({ success: true });
+  emailTeamRemoved(ctx.event, ctx.team, ctx.admin ? "club" : "captain", false).catch(() => {});
   if (!ctx.admin && !ctx.team.waitlisted) {
     clubAdminEmails(ctx.event.clubId).then(async (to) => sendMlpTeamLeftAdminEmail(to, {
       clubName: await clubNameOf(ctx.event.clubId), eventId: ctx.event.id, leagueName: ctx.event.name, teamName: ctx.team.name, captainName: ctx.team.captainName ?? "The captain",
@@ -696,6 +707,7 @@ router.post("/mlp-teams/:teamId/withdraw", requireAuth, async (req, res): Promis
   await forfeitWithdrawn(ctx.event.id);
   await syncPlayoffs(ctx.event.id);
   res.json({ success: true });
+  emailTeamRemoved(ctx.event, ctx.team, "club", true).catch(() => {});
 });
 
 router.post("/mlp-teams/:teamId/reinstate", requireAuth, async (req, res): Promise<void> => {

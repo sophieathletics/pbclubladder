@@ -787,3 +787,25 @@ export async function sendMlpScoreEnteredEmail(to: string[], i: {
   }
 }
 
+// A team was removed from a league (or withdrawn mid-season): every player on it gets a confirmation.
+export async function sendMlpTeamRemovedEmail(to: string[], i: {
+  leagueName: string; clubName?: string; teamName: string; by: "club" | "captain"; captainName: string;
+  midSeason: boolean; wasWaiting: boolean; adminEmails: string[];
+}): Promise<void> {
+  const contacts = i.adminEmails.map((e) => `<a href="mailto:${escapeHtml(e)}">${escapeHtml(e)}</a>`).join(", ");
+  const who = i.by === "captain" ? `Your captain, ${escapeHtml(i.captainName)}, withdrew the team.` : "The club removed the team.";
+  for (const email of to) {
+    await sendEmail({
+      fromName: i.clubName,
+      to: email,
+      subject: `Confirmed: ${i.teamName} is no longer in ${i.leagueName}`,
+      html: baseTemplate(
+        `<h2 style="margin:0 0 12px;font-size:20px">You were removed from the league</h2>
+         <p>This confirms that your team <strong>${escapeHtml(i.teamName)}</strong> is no longer ${i.wasWaiting ? "on the waiting list for" : "in"} <strong>${escapeHtml(i.leagueName)}</strong>${i.clubName ? ` at ${escapeHtml(i.clubName)}` : ""}. ${who}</p>
+         ${i.midSeason ? "<p>The results your team already played stay in the standings. Its remaining matches count as forfeits.</p>" : ""}
+         <p>Entry fees are handled directly by the club. If you have a question, or think this is a mistake, reach out to ${contacts || "your club"}.</p>`,
+      ),
+    });
+  }
+}
+
