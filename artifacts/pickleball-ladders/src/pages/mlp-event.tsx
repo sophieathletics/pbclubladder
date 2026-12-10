@@ -292,6 +292,20 @@ function EventView({ data }: { data: View }) {
               </CardContent>
             </Card>
           )}
+          {canManage && event.name.startsWith("Demo league") && ties.some((t: any) => !t.winnerId) && (
+            <Card className="border-dashed">
+              <CardContent className="p-4 flex items-center justify-between gap-3 flex-wrap">
+                <div className="min-w-0">
+                  <p className="font-semibold text-sm">Demo: skip the typing</p>
+                  <p className="text-xs text-muted-foreground">Gives every match without a result a made-up score. Use it again on championship day.</p>
+                </div>
+                <Button variant="outline" size="sm" data-testid="btn-mlp-demo-scores"
+                  onClick={() => run(() => apiFetch(`/api/mlp-events/${event.id}/demo-scores`, { method: "POST" }), "Scores filled in")}>
+                  Fill in the missing scores
+                </Button>
+              </CardContent>
+            </Card>
+          )}
           {!canManage && regular.length === 0 && (
             <Card><CardContent className="p-8 text-center text-muted-foreground">The schedule will appear here once the teams are set.</CardContent></Card>
           )}
@@ -402,6 +416,9 @@ function EventView({ data }: { data: View }) {
                       <td className="p-3 font-bold">{s.withdrawn ? "–" : i + 1}</td>
                       <td className="p-3 font-medium">
                         <span className={s.withdrawn ? "text-muted-foreground" : ""}>{nameOf.get(s.teamId)}</span>
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          {(teams.find((t: any) => t.id === s.teamId)?.players ?? []).map((p: any) => p.firstName).filter(Boolean).join(", ")}
+                        </span>
                         {s.withdrawn && <Badge variant="secondary" className="ml-2 text-[10px]">Withdrawn</Badge>}
                       </td>
                       <td className="p-3 text-center">{s.played}</td>

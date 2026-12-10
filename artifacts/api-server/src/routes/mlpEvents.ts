@@ -11,7 +11,7 @@ import {
 } from "../lib/email";
 import { requireAuth, isClubAdmin, parseToken } from "../lib/auth";
 import {
-  tieResult, cleanScores, seasonSchedule, computeTeamStandings,
+  tieResult, cleanScores, seasonSchedule, computeTeamStandings, type Scores,
   scheduleDates, nextPlayDate, championshipOpeners, championshipFollowUps, finalPlacings,
 } from "../lib/mlpEngine";
 
@@ -409,6 +409,32 @@ router.post("/mlp-events/demo", requireAuth, async (req, res): Promise<void> => 
     };
   }));
   res.status(201).json(event);
+});
+
+const isDemo = (event: Event) => event.name.startsWith("Demo league");
+
+// Demo leagues only: made-up scores for every match that has none, so the whole season can be looked at in one click.
+router.post("/mlp-events/:id/demo-scores", requireAuth, async (req, res): Promise<void> => {
+  const event = await loadManagedEvent(req, res, param(req, "id"));
+  if (!event) return;
+  if (!isDemo(event)) { res.status(409).json({ error: "Made-up scores are only for demo leagues" }); return; }
+  const open = (await eventTies(event.id)).filter((t) => !t.winnerId);
+  if (open.length === 0) { res.status(409).json({ error: "Every match already has a result" }); return; }
+  const rnd = (n: number) => Math.floor(Math.random() * n);
+  const game = (to: number): [number, number] => {
+    const loser = Math.max(0, to - 2 - rnd(Math.min(12, to - 1)));
+    return rnd(2) ? [to, loser] : [loser, to];
+  };
+  for (const tie of open) {
+    const scores: Scores = { wd: game(event.gamePoints), md: game(event.gamePoints), mx1: game(event.gamePoints), mx2: game(event.gamePoints) };
+    if (tieResult(scores).needsDreambreaker) scores.db = game(21);
+    const result = tieResult(scores);
+    await db.update(mlpTiesTable)
+      .set({ scores, winnerId: result.winner === "A" ? tie.teamAId : tie.teamBId, forfeitBy: null, updatedAt: new Date() })
+      .where(eq(mlpTiesTable.id, tie.id));
+  }
+  if (open.some((t) => t.stage !== "regular")) await syncPlayoffs(event.id);
+  res.json({ filled: open.length });
 });
 
 router.patch("/mlp-events/:id", requireAuth, async (req, res): Promise<void> => {
