@@ -364,6 +364,41 @@ router.post("/mlp-events", requireAuth, async (req, res): Promise<void> => {
   res.status(201).json(event);
 });
 
+// A ready-made league to try the whole flow: hidden from players, 8 made-up teams, no email is sent.
+const DEMO_TEAMS = ["The Dinkers", "Kitchen Crew", "Net Gains", "Paddle Royale", "Lob Stars", "Drop Shots", "Third Shot Heroes", "Volley Llamas"];
+const DEMO_WOMEN = ["Alice", "Bianca", "Chloe", "Dana", "Elena", "Fiona", "Grace", "Hannah", "Iris", "Julia", "Kara", "Lena", "Maya", "Nora", "Olivia", "Paula"];
+const DEMO_MEN = ["Adam", "Ben", "Carlos", "David", "Ethan", "Felix", "Gabe", "Henry", "Ivan", "Jack", "Kevin", "Liam", "Marco", "Nate", "Oscar", "Paul"];
+const DEMO_LAST = ["Archer", "Brooks", "Castillo", "Dalton", "Ellis", "Foster", "Grant", "Hayes"];
+
+router.post("/mlp-events/demo", requireAuth, async (req, res): Promise<void> => {
+  const clubId = clean(req.body.clubId);
+  if (!clubId || !(await isClubAdmin((req as any).player, clubId))) { res.status(403).json({ error: "Not an admin of this club" }); return; }
+  const [event] = await db.insert(mlpEventsTable).values({
+    clubId, name: "Demo league (test)", description: "A practice league with made-up teams. Hidden from players. Delete it in Settings when you are done.",
+    gamePoints: 21, firstDate: "2027-01-23", regularWeeks: 7, maxTeams: 8, skipDates: ["2027-02-13"],
+    startTime: "12:00 PM", isActive: false, signupOpen: false,
+  }).returning();
+  const tag = event.id.slice(0, 6);
+  const person = (first: string, team: number, gender: "F" | "M", extra: Partial<MlpPlayer> = {}): MlpPlayer => ({
+    firstName: first, lastName: DEMO_LAST[team], gender, paid: true,
+    // ".test" addresses can never receive mail.
+    email: `${first.toLowerCase()}.${DEMO_LAST[team].toLowerCase()}.${tag}@demo.test`, ...extra,
+  });
+  await db.insert(mlpTeamsTable).values(DEMO_TEAMS.map((name, i) => {
+    const last = i === DEMO_TEAMS.length - 1; // the last team has one unpaid player, to show the payment check
+    const players = [
+      person(DEMO_WOMEN[i * 2], i, "F", { isCaptain: true }), person(DEMO_MEN[i * 2], i, "M"),
+      person(DEMO_WOMEN[i * 2 + 1], i, "F"), person(DEMO_MEN[i * 2 + 1], i, "M", { paid: !last }),
+    ];
+    return {
+      eventId: event.id, name, players, paid: !last,
+      captainName: `${players[0].firstName} ${players[0].lastName}`, captainEmail: players[0].email,
+      createdAt: new Date(Date.now() + i * 1000),
+    };
+  }));
+  res.status(201).json(event);
+});
+
 router.patch("/mlp-events/:id", requireAuth, async (req, res): Promise<void> => {
   const event = await loadManagedEvent(req, res, param(req, "id"));
   if (!event) return;

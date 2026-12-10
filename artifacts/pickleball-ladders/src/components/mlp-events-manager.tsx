@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -42,6 +42,16 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
 
+  const [, setLocation] = useLocation();
+  const demo = useMutation({
+    mutationFn: () => apiFetch("/api/mlp-events/demo", { method: "POST", body: JSON.stringify({ clubId }) }),
+    onSuccess: (e: any) => {
+      qc.invalidateQueries({ queryKey: ["mlp-events", clubSlug] });
+      setLocation(`/mlp/${e.id}`);
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
   return (
     <div className="space-y-4">
       <Card className="border-primary/10">
@@ -71,6 +81,16 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
               </div>
             ))}
           </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="p-4 flex items-center justify-between gap-3 flex-wrap">
+          <div className="min-w-0">
+            <p className="font-medium text-sm">Try it first with a demo league</p>
+            <p className="text-xs text-muted-foreground">Creates a practice league with 8 made-up teams. Players can't see it and no email is sent. Delete it when you are done.</p>
+          </div>
+          <Button variant="outline" size="sm" disabled={demo.isPending} onClick={() => demo.mutate()} data-testid="btn-mlp-demo">Create a demo league</Button>
         </CardContent>
       </Card>
 
