@@ -52,13 +52,17 @@ export default function Register() {
       toast({ title: "Please select your sex", variant: "destructive" });
       return;
     }
+    if (phone.replace(/\D/g, "").length < 7) {
+      toast({ title: "Please enter your phone number", description: "A phone number with at least 7 digits is required.", variant: "destructive" });
+      return;
+    }
     register.mutate(
       {
         data: {
           firstName,
           lastName,
           email,
-          phone: phone || undefined,
+          phone: phone.trim(),
           password,
           selfRating,
           sex: sex as "male" | "female" | "other",
@@ -137,10 +141,11 @@ export default function Register() {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="phone">Phone <span className="text-xs text-muted-foreground font-normal">(optional)</span></Label>
+                <Label htmlFor="phone">Phone</Label>
                 <Input
                   id="phone"
                   type="tel"
+                  required
                   placeholder="123-456-7891"
                   value={phone}
                   onChange={e => setPhone(e.target.value)}

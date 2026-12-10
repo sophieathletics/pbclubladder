@@ -32,6 +32,11 @@ router.post("/auth/register", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Self-rating is required" });
     return;
   }
+  const cleanPhone = typeof phone === "string" ? phone.trim().slice(0, 40) : "";
+  if (cleanPhone.replace(/\D/g, "").length < 7) {
+    res.status(400).json({ error: "A phone number is required" });
+    return;
+  }
   const allowedSex = ["male", "female", "other"];
   if (!sex || !allowedSex.includes(sex)) {
     res.status(400).json({ error: "Sex must be one of: male, female, other" });
@@ -51,7 +56,7 @@ router.post("/auth/register", async (req, res): Promise<void> => {
     firstName: finalFirst || null,
     lastName: finalLast || null,
     email: email.toLowerCase(),
-    phone: phone ?? null,
+    phone: cleanPhone,
     selfRating: selfRating ?? null,
     sex: sex ?? null,
     shareContact: shareContact === true,
