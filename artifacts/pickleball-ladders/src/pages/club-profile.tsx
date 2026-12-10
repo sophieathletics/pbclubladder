@@ -126,7 +126,7 @@ export default function ClubProfile() {
         {/* Club header */}
         <div className="flex items-start gap-4 mb-8">
           {club.logoUrl ? (
-            <img src={club.logoUrl} alt={club.name} className="w-16 h-16 rounded-xl object-cover shrink-0" />
+            <img src={club.logoUrl} alt={club.name} className="w-16 h-16 rounded-xl object-contain bg-white shrink-0" />
           ) : (
             <div className="w-16 h-16 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
               <Trophy className="w-8 h-8 text-primary" />
@@ -136,7 +136,14 @@ export default function ClubProfile() {
             <h1 className="text-2xl sm:text-3xl font-black">{club.name}</h1>
             <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1 text-sm text-muted-foreground">
               {(club.city || club.state) && (
-                <span className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />{[club.city, club.state].filter(Boolean).join(", ")}</span>
+                <span className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />
+                  {club.address ? (
+                    <a className="hover:text-primary underline-offset-2 hover:underline" target="_blank" rel="noreferrer"
+                      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([club.address, club.city, club.state, club.zip].filter(Boolean).join(", "))}`}>
+                      {[club.address, [club.city, club.state].filter(Boolean).join(", "), club.zip].filter(Boolean).join(", ")}
+                    </a>
+                  ) : [club.city, club.state].filter(Boolean).join(", ")}
+                </span>
               )}
               {(club.memberCount ?? 0) >= 10 && (
                 <span className="flex items-center gap-1"><Users className="w-3.5 h-3.5" />{club.memberCount} members</span>

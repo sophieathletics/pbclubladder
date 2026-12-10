@@ -20,6 +20,7 @@ const emptyForm = {
 };
 
 export function SessionLaddersManager({ clubId, clubSlug }: { clubId: string; clubSlug: string }) {
+  const [creating, setCreating] = useState(false);
   const { toast } = useToast();
   const qc = useQueryClient();
   const [form, setForm] = useState(emptyForm);
@@ -45,6 +46,8 @@ export function SessionLaddersManager({ clubId, clubSlug }: { clubId: string; cl
       }),
     }),
     onSuccess: () => {
+      setCreating(false);
+      // closed after a successful create
       toast({ title: "Weekly ladder created" });
       setForm(emptyForm);
       setSkipDates([]);
@@ -56,11 +59,13 @@ export function SessionLaddersManager({ clubId, clubSlug }: { clubId: string; cl
   return (
     <div className="space-y-4">
       <Card className="border-primary/10">
-        <CardHeader><CardTitle className="text-base flex items-center gap-2"><CalendarDays className="w-4 h-4" /> Weekly ladders</CardTitle></CardHeader>
+        <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0"><CardTitle className="text-base flex items-center gap-2"><CalendarDays className="w-4 h-4" /> Weekly ladders</CardTitle>
+          {!creating && <Button size="sm" onClick={() => setCreating(true)} data-testid="btn-open-create-weekly">Create a weekly ladder</Button>}
+        </CardHeader>
         <CardContent className="p-0">
           <div className="divide-y">
             {(ladders ?? []).length === 0 ? (
-              <p className="p-4 text-sm text-muted-foreground">No weekly ladders yet. Create one below.</p>
+              <p className="p-4 text-sm text-muted-foreground">No weekly ladders yet.</p>
             ) : ladders!.map((l) => (
               <div key={l.id} className="p-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -84,8 +89,11 @@ export function SessionLaddersManager({ clubId, clubSlug }: { clubId: string; cl
         </CardContent>
       </Card>
 
+{creating && (<>
       <Card className="border-primary/10">
-        <CardHeader><CardTitle className="text-base">Create a weekly ladder</CardTitle></CardHeader>
+        <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0"><CardTitle className="text-base">Create a weekly ladder</CardTitle>
+          <Button size="sm" variant="ghost" onClick={() => setCreating(false)}>Cancel</Button>
+        </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-xs text-muted-foreground">
             Everyone meets at a set time. The app assigns courts each round and keeps the standings. Use one week for a single event, or several for a series.
@@ -168,6 +176,7 @@ export function SessionLaddersManager({ clubId, clubSlug }: { clubId: string; cl
           </Button>
         </CardContent>
       </Card>
+      </>)}
     </div>
   );
 }

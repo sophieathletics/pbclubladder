@@ -308,12 +308,76 @@ function ClubManageContent() {
   );
 }
 
+// Shrinks the chosen picture in the browser (longest side 400 px) so any phone photo or large logo fits.
+function shrinkImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const scale = Math.min(1, 400 / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = canvas.getContext("2d")!;
+      const png = file.type === "image/png";
+      if (!png) { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve(png ? canvas.toDataURL("image/png") : canvas.toDataURL("image/jpeg", 0.9));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("That file could not be read as an image")); };
+    img.src = url;
+  });
+}
+
+function LogoUploader({ club }: { club: any }) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const refresh = () => { qc.invalidateQueries({ queryKey: ["club-manage", club.slug] }); qc.invalidateQueries({ queryKey: ["club", club.slug] }); qc.invalidateQueries({ queryKey: ["clubs"] }); };
+  const send = async (fn: () => Promise<unknown>, done: string) => {
+    setBusy(true);
+    try { await fn(); toast({ title: done }); refresh(); }
+    catch (err: any) { toast({ title: "Error", description: err.message, variant: "destructive" }); }
+    finally { setBusy(false); }
+  };
+  const pick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!["image/png", "image/jpeg"].includes(file.type)) { toast({ title: "Choose a PNG or JPG image", variant: "destructive" }); return; }
+    send(async () => apiFetch(`/api/clubs/${club.slug}/logo`, { method: "PUT", body: JSON.stringify({ dataUrl: await shrinkImage(file) }) }), "Logo saved");
+  };
+  return (
+    <div>
+      <Label className="text-xs">Logo</Label>
+      <div className="mt-1 flex items-center gap-3">
+        {club.logoUrl
+          ? <img src={club.logoUrl} alt="" className="w-16 h-16 rounded-xl object-contain border bg-white" data-testid="club-logo-preview" />
+          : <div className="w-16 h-16 rounded-xl border border-dashed flex items-center justify-center text-[10px] text-muted-foreground">No logo</div>}
+        <div className="flex gap-2 flex-wrap">
+          <Button asChild variant="outline" size="sm" disabled={busy}>
+            <label className="cursor-pointer">
+              {busy ? "Saving..." : club.logoUrl ? "Change logo" : "Upload a logo"}
+              <input type="file" accept="image/png,image/jpeg" className="hidden" onChange={pick} disabled={busy} data-testid="input-club-logo" />
+            </label>
+          </Button>
+          {club.logoUrl && (
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => send(() => apiFetch(`/api/clubs/${club.slug}/logo`, { method: "DELETE" }), "Logo removed")}>Remove</Button>
+          )}
+        </div>
+      </div>
+      <p className="text-xs text-muted-foreground mt-1">PNG or JPG. A square image works best. It is saved as soon as you choose it.</p>
+    </div>
+  );
+}
+
 function ClubDetailsForm({ club }: { club: any }) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const initial = () => ({
     name: club.name ?? "", description: club.description ?? "",
-    city: club.city ?? "", state: club.state ?? "", logoUrl: club.logoUrl ?? "",
+    city: club.city ?? "", state: club.state ?? "", address: club.address ?? "", zip: club.zip ?? "",
   });
   const [form, setForm] = useState(initial);
   useEffect(() => { setForm(initial()); }, [club.id]);
@@ -347,7 +411,12 @@ function ClubDetailsForm({ club }: { club: any }) {
           <Label className="text-xs">Description</Label>
           <Input className="mt-1" value={form.description} onChange={set("description")} placeholder="A sentence about your club" />
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div>
+          <Label className="text-xs">Street address</Label>
+          <Input className="mt-1" value={form.address} onChange={set("address")} placeholder="123 Court St" data-testid="input-club-address" />
+          <p className="text-xs text-muted-foreground mt-1">Shown on your club page and in the schedule emails sent to players.</p>
+        </div>
+        <div className="grid grid-cols-3 gap-3">
           <div>
             <Label className="text-xs">City</Label>
             <Input className="mt-1" value={form.city} onChange={set("city")} />
@@ -361,12 +430,12 @@ function ClubDetailsForm({ club }: { club: any }) {
               </SelectContent>
             </Select>
           </div>
+          <div>
+            <Label className="text-xs">ZIP code</Label>
+            <Input className="mt-1" value={form.zip} onChange={set("zip")} data-testid="input-club-zip" />
+          </div>
         </div>
-        <div>
-          <Label className="text-xs">Logo link (optional)</Label>
-          <Input className="mt-1" value={form.logoUrl} onChange={set("logoUrl")} placeholder="https://..." />
-          <p className="text-xs text-muted-foreground mt-1">Paste a link to a square image. It must start with https://</p>
-        </div>
+        <LogoUploader club={club} />
         <p className="text-xs text-muted-foreground">Page address: pbclubladder.com/clubs/{club.slug}</p>
         <Button onClick={() => save.mutate()} disabled={save.isPending || !form.name.trim()} data-testid="btn-save-club">
           {save.isPending ? "Saving..." : "Save"}

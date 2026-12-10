@@ -824,3 +824,30 @@ export async function sendWeeklySpotOpenedEmail(to: string, i: { ladderId: strin
   });
 }
 
+// The club sends each player their team's schedule, with where to go.
+export async function sendMlpScheduleEmail(to: string[], i: {
+  eventId: string; leagueName: string; clubName?: string; teamName: string; startTime?: string | null;
+  place: string[]; rows: { label: string; date?: string | null; opponent: string | null }[]; championshipDate?: string | null;
+}): Promise<void> {
+  const cell = "padding:6px 12px 6px 0;border-bottom:1px solid #eee;font-size:14px";
+  const rows = i.rows.map((r) => `<tr><td style="${cell};color:#555">${escapeHtml(r.label)}</td><td style="${cell}">${r.date ? formatEmailDate(r.date) : ""}</td><td style="${cell}">${r.opponent ? `vs <strong>${escapeHtml(r.opponent)}</strong>` : "<span style=\"color:#777\">No match this week</span>"}</td></tr>`).join("");
+  const place = i.place.filter(Boolean).map(escapeHtml).join("<br>");
+  const map = i.place.filter(Boolean).length > 0 ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.place.filter(Boolean).join(", "))}` : null;
+  for (const email of to) {
+    await sendEmail({
+      fromName: i.clubName,
+      to: email,
+      subject: `Your schedule: ${i.teamName} in ${i.leagueName}`,
+      html: baseTemplate(
+        `<h2 style="margin:0 0 12px;font-size:20px">The schedule is out</h2>
+         <p>Here is the schedule for <strong>${escapeHtml(i.teamName)}</strong> in ${escapeHtml(i.leagueName)}${i.clubName ? ` at ${escapeHtml(i.clubName)}` : ""}.</p>
+         ${i.startTime ? `<p><strong>Start time:</strong> ${escapeHtml(i.startTime)}</p>` : ""}
+         ${place ? `<p><strong>Where:</strong><br>${place}${map ? `<br><a href="${map}">Open in Google Maps</a>` : ""}</p>` : ""}
+         <table style="border-collapse:collapse;margin:8px 0 12px">${rows}${i.championshipDate ? `<tr><td style="${cell};color:#555">Championship day</td><td style="${cell}">${formatEmailDate(i.championshipDate)}</td><td style="${cell}">Opponent decided by the standings</td></tr>` : ""}</table>
+         <p>Dates can change. The league page always has the latest schedule, and the scores and standings during the season.</p>`,
+        "Open the league", `${APP_URL}/mlp/${i.eventId}`,
+      ),
+    });
+  }
+}
+

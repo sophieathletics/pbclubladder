@@ -7,7 +7,7 @@ import { eq, and, asc, desc, inArray, ne, sql } from "drizzle-orm";
 import {
   sendMlpSignupConfirmationEmail, sendMlpSignupAdminEmail, sendMlpTeamLeftAdminEmail,
   sendMlpSpotOpenedEmail, sendMlpSpotFilledAdminEmail,
-  sendMlpFreeAgentAdminEmail, sendMlpTeamInviteEmail, sendMlpInviteAnswerEmail, sendMlpPlacedEmail, sendMlpTeammateEmails, sendMlpScoreEnteredEmail, sendMlpTeamRemovedEmail,
+  sendMlpFreeAgentAdminEmail, sendMlpTeamInviteEmail, sendMlpInviteAnswerEmail, sendMlpPlacedEmail, sendMlpTeammateEmails, sendMlpScoreEnteredEmail, sendMlpTeamRemovedEmail, sendMlpScheduleEmail,
 } from "../lib/email";
 import { requireAuth, isClubAdmin, parseToken } from "../lib/auth";
 import {
@@ -419,6 +419,37 @@ router.post("/mlp-events/demo", requireAuth, async (req, res): Promise<void> => 
     };
   }));
   res.status(201).json(event);
+});
+
+// The club sends every player their team's schedule and the address. Can be sent again after a change.
+router.post("/mlp-events/:id/notify-schedule", requireAuth, async (req, res): Promise<void> => {
+  const event = await loadManagedEvent(req, res, param(req, "id"));
+  if (!event) return;
+  const ties = await eventTies(event.id);
+  const regular = ties.filter((t) => t.stage === "regular");
+  if (regular.length === 0) { res.status(409).json({ error: "Create the schedule first" }); return; }
+  const teams = (await eventTeams(event.id)).filter((t) => !t.withdrawnAt);
+  const nameOf = new Map(teams.map((t) => [t.id, t.name]));
+  const [club] = await db.select().from(clubsTable).where(eq(clubsTable.id, event.clubId)).limit(1);
+  const cityLine = [[club?.city, club?.state].filter(Boolean).join(", "), club?.zip].filter(Boolean).join(" ");
+  const place = [event.location, club?.address, cityLine].filter((v): v is string => !!v);
+  const weeks = [...new Set(regular.map((t) => t.round))].sort((a, b) => a - b);
+  const playoff = ties.find((t) => t.stage !== "regular");
+  const lastDate = regular.filter((t) => t.round === weeks[weeks.length - 1])[0]?.date;
+  const championshipDate = playoff?.date ?? (lastDate ? nextPlayDate(lastDate, event.skipDates ?? []) : null);
+
+  const jobs = teams.map((team) => {
+    const to = [...new Set([team.captainEmail, ...teamPlayers(team).map((p) => p.email)].filter((e): e is string => !!e && !/\.test$/i.test(e)))];
+    const rows = weeks.map((w) => {
+      const week = regular.filter((t) => t.round === w);
+      const mine = week.find((t) => t.teamAId === team.id || t.teamBId === team.id);
+      return { label: `Week ${w}`, date: week[0]?.date, opponent: mine ? nameOf.get(mine.teamAId === team.id ? mine.teamBId : mine.teamAId) ?? "To be confirmed" : null };
+    });
+    return { to, info: { eventId: event.id, leagueName: event.name, clubName: club?.name, teamName: team.name, startTime: event.startTime, place, rows, championshipDate } };
+  });
+  const [updated] = await db.update(mlpEventsTable).set({ scheduleNotifiedAt: new Date() }).where(eq(mlpEventsTable.id, event.id)).returning();
+  res.json({ players: jobs.reduce((n, j) => n + j.to.length, 0), teams: jobs.filter((j) => j.to.length > 0).length, scheduleNotifiedAt: updated.scheduleNotifiedAt, hasAddress: !!club?.address });
+  (async () => { for (const j of jobs) await sendMlpScheduleEmail(j.to, j.info); })().catch(() => {});
 });
 
 const isDemo = (event: Event) => event.name.startsWith("Demo league");

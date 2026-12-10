@@ -18,6 +18,8 @@ export const mlpEventsTable = pgTable("mlp_events", {
   signupOpen: boolean("signup_open").notNull().default(false), // captains can register their own team on the site
   skipDates: jsonb("skip_dates").$type<string[]>().notNull().default([]), // no-play dates; later weeks move back
   isActive: boolean("is_active").notNull().default(true),
+  // When the club last emailed the schedule to the players.
+  scheduleNotifiedAt: timestamp("schedule_notified_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

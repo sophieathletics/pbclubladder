@@ -17,6 +17,7 @@ import { SkipDatesInput } from "@/components/skip-dates-input";
 const emptyForm = { name: "", gamePoints: "15", firstDate: "", startTime: "", location: "", regularWeeks: "7", maxTeams: "8", signup: "admin" };
 
 export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlug: string }) {
+  const [creating, setCreating] = useState(false);
   const { toast } = useToast();
   const qc = useQueryClient();
   const [form, setForm] = useState(emptyForm);
@@ -34,6 +35,8 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
       body: JSON.stringify({ clubId, ...form, gamePoints: Number(form.gamePoints), skipDates, signupOpen: form.signup === "open" }),
     }),
     onSuccess: () => {
+      setCreating(false);
+      // closed after a successful create
       toast({ title: "League created", description: "Open it to add the teams." });
       setForm(emptyForm);
       setSkipDates([]);
@@ -55,11 +58,13 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
   return (
     <div className="space-y-4">
       <Card className="border-primary/10">
-        <CardHeader><CardTitle className="text-base flex items-center gap-2"><Users className="w-4 h-4" /> MLP leagues</CardTitle></CardHeader>
+        <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0"><CardTitle className="text-base flex items-center gap-2"><Users className="w-4 h-4" /> MLP leagues</CardTitle>
+          {!creating && <Button size="sm" onClick={() => setCreating(true)} data-testid="btn-open-create-mlp">Create an MLP league</Button>}
+        </CardHeader>
         <CardContent className="p-0">
           <div className="divide-y">
             {(events ?? []).length === 0 ? (
-              <p className="p-4 text-sm text-muted-foreground">No MLP leagues yet. Create one below.</p>
+              <p className="p-4 text-sm text-muted-foreground">No MLP leagues yet.</p>
             ) : events!.map((e) => (
               <div key={e.id} className="p-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -84,6 +89,7 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
         </CardContent>
       </Card>
 
+{creating && (<>
       <Card>
         <CardContent className="p-4 flex items-center justify-between gap-3 flex-wrap">
           <div className="min-w-0">
@@ -95,7 +101,9 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
       </Card>
 
       <Card className="border-primary/10">
-        <CardHeader><CardTitle className="text-base">Create an MLP league</CardTitle></CardHeader>
+        <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0"><CardTitle className="text-base">Create an MLP league</CardTitle>
+          <Button size="sm" variant="ghost" onClick={() => setCreating(false)}>Cancel</Button>
+        </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-xs text-muted-foreground">
             Teams of four or more play one match a week: women's doubles, men's doubles and two mixed games, with a singles dreambreaker at 2-2.
@@ -166,6 +174,7 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
           </Button>
         </CardContent>
       </Card>
+      </>)}
     </div>
   );
 }

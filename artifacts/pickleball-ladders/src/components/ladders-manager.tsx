@@ -23,6 +23,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { US_STATES } from "@/lib/us-states";
 
 export function LaddersManager({ ladders, clubId }: { ladders: any[]; clubId?: string }) {
+  const [creating, setCreating] = useState(false);
   const ladderList = ladders;
   const createLadder = useCreateLadder();
   const updateLadder = useUpdateLadder();
@@ -72,7 +73,7 @@ export function LaddersManager({ ladders, clubId }: { ladders: any[]; clubId?: s
         } as any,
       },
       {
-        onSuccess: () => { toast({ title: "Ladder created!" }); qc.invalidateQueries(); setNewLadder({ name: "", description: "", category: "coed", location: "", address: "", city: "", state: "", level: "", isPaid: false, entryFeeDollars: "", startDate: "", endDate: "", signupDeadline: "" }); },
+        onSuccess: () => { toast({ title: "Ladder created!" }); qc.invalidateQueries(); setCreating(false); setNewLadder({ name: "", description: "", category: "coed", location: "", address: "", city: "", state: "", level: "", isPaid: false, entryFeeDollars: "", startDate: "", endDate: "", signupDeadline: "" }); },
         onError: (err: any) => toast({ title: "Error", description: err?.data?.error, variant: "destructive" }),
       }
     );
@@ -81,11 +82,13 @@ export function LaddersManager({ ladders, clubId }: { ladders: any[]; clubId?: s
   return (
     <div className="space-y-4">
         <Card className="border-primary/10">
-          <CardHeader><CardTitle className="text-base flex items-center gap-2"><Layers className="w-4 h-4" /> Ladders</CardTitle></CardHeader>
+          <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0"><CardTitle className="text-base flex items-center gap-2"><Layers className="w-4 h-4" /> Ladders</CardTitle>
+          {!creating && <Button size="sm" onClick={() => setCreating(true)} data-testid="btn-open-create-ladder">Create a ladder</Button>}
+        </CardHeader>
           <CardContent className="p-0">
             <div className="divide-y">
               {ladderList.length === 0 ? (
-                <p className="p-4 text-sm text-muted-foreground">No ladders yet. Create one below.</p>
+                <p className="p-4 text-sm text-muted-foreground">No ladders yet.</p>
               ) : ladderList.map((l: any) => (
                 <LadderRow key={l.id} ladder={l} onUpdate={updateLadder} onDelete={deleteLadder} />
               ))}
@@ -93,8 +96,11 @@ export function LaddersManager({ ladders, clubId }: { ladders: any[]; clubId?: s
           </CardContent>
         </Card>
 
+{creating && (<>
         <Card className="border-primary/10">
-          <CardHeader><CardTitle className="text-base">Create New Ladder</CardTitle></CardHeader>
+          <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0"><CardTitle className="text-base">Create New Ladder</CardTitle>
+          <Button size="sm" variant="ghost" onClick={() => setCreating(false)}>Cancel</Button>
+        </CardHeader>
           <CardContent className="space-y-3">
             <div>
               <Label className="text-xs">Name</Label>
@@ -211,6 +217,7 @@ export function LaddersManager({ ladders, clubId }: { ladders: any[]; clubId?: s
             </Button>
           </CardContent>
         </Card>
+      </>)}
     </div>
   );
 }

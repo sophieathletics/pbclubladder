@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import express from "express";
-import { db, clubsTable, clubMembersTable, laddersTable, seasonsTable, teamsTable, playersTable, sessionLaddersTable, mlpEventsTable } from "@workspace/db";
+import { db, clubLogosTable, clubsTable, clubMembersTable, laddersTable, seasonsTable, teamsTable, playersTable, sessionLaddersTable, mlpEventsTable } from "@workspace/db";
 import { eq, and, asc, sql, inArray } from "drizzle-orm";
 import { requireAuth, requireAdmin, isClubAdmin } from "../lib/auth";
 import { enrichLadder } from "./ladders";
@@ -274,6 +274,48 @@ async function loadManagedClub(req: any, res: any) {
   return club;
 }
 
+// ── Club logo: uploaded PNG or JPG, stored in the database and served from here ──
+
+const MAX_LOGO_BYTES = 400 * 1024;
+
+router.get("/clubs/:slug/logo", async (req, res): Promise<void> => {
+  const [row] = await db.select({ mime: clubLogosTable.mime, data: clubLogosTable.data }).from(clubLogosTable)
+    .innerJoin(clubsTable, eq(clubLogosTable.clubId, clubsTable.id)).where(eq(clubsTable.slug, String(req.params.slug))).limit(1);
+  if (!row) { res.status(404).end(); return; }
+  res.setHeader("Content-Type", row.mime);
+  // The link carries a version number that changes with every upload, so the image can be cached for good.
+  res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+  res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.end(Buffer.from(row.data, "base64"));
+});
+
+router.put("/clubs/:slug/logo", requireAuth, async (req, res): Promise<void> => {
+  const club = await loadManagedClub(req, res);
+  if (!club) return;
+  const m = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(typeof req.body?.dataUrl === "string" ? req.body.dataUrl : "");
+  if (!m) { res.status(400).json({ error: "The logo must be a PNG or JPG image" }); return; }
+  const bytes = Buffer.from(m[2], "base64");
+  const isPng = bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const isJpg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if ((m[1] === "png" && !isPng) || (m[1] === "jpeg" && !isJpg)) { res.status(400).json({ error: "That file is not a valid PNG or JPG image" }); return; }
+  if (bytes.length > MAX_LOGO_BYTES) { res.status(400).json({ error: "The logo is too large. Use an image under 400 KB." }); return; }
+  const mime = `image/${m[1]}`;
+  await db.insert(clubLogosTable).values({ clubId: club.id, mime, data: m[2] })
+    .onConflictDoUpdate({ target: clubLogosTable.clubId, set: { mime, data: m[2], updatedAt: new Date() } });
+  const logoUrl = `${req.protocol}://${req.get("host")}/api/clubs/${club.slug}/logo?v=${Date.now()}`;
+  const [updated] = await db.update(clubsTable).set({ logoUrl }).where(eq(clubsTable.id, club.id)).returning();
+  res.json(updated);
+});
+
+router.delete("/clubs/:slug/logo", requireAuth, async (req, res): Promise<void> => {
+  const club = await loadManagedClub(req, res);
+  if (!club) return;
+  await db.delete(clubLogosTable).where(eq(clubLogosTable.clubId, club.id));
+  const [updated] = await db.update(clubsTable).set({ logoUrl: null }).where(eq(clubsTable.id, club.id)).returning();
+  res.json(updated);
+});
+
 router.get("/clubs/:slug/manage", requireAuth, async (req, res): Promise<void> => {
   const club = await loadManagedClub(req, res);
   if (!club) return;
@@ -319,7 +361,7 @@ router.patch("/clubs/:slug/manage", requireAuth, express.json(), async (req, res
   if (!club) return;
 
   const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
-  const { name, description, city, state, logoUrl } = req.body;
+  const { name, description, city, state, logoUrl, address, zip } = req.body;
   const updates: Partial<typeof clubsTable.$inferInsert> = {};
   if (name !== undefined) {
     if (!text(name)) { res.status(400).json({ error: "Club name cannot be empty" }); return; }
@@ -328,6 +370,8 @@ router.patch("/clubs/:slug/manage", requireAuth, express.json(), async (req, res
   if (description !== undefined) updates.description = text(description);
   if (city !== undefined) updates.city = text(city);
   if (state !== undefined) updates.state = text(state);
+  if (address !== undefined) updates.address = text(address)?.slice(0, 200) ?? null;
+  if (zip !== undefined) updates.zip = text(zip)?.slice(0, 20) ?? null;
   if (logoUrl !== undefined) {
     const url = text(logoUrl);
     if (url && !/^https:\/\//i.test(url)) { res.status(400).json({ error: "Logo must be an https:// link" }); return; }

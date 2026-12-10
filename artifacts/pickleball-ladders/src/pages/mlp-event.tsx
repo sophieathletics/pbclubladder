@@ -365,6 +365,30 @@ function EventView({ data }: { data: View }) {
             <Card><CardContent className="p-8 text-center text-muted-foreground">The schedule will appear here once the teams are set.</CardContent></Card>
           )}
 
+          {canManage && regular.length > 0 && (
+            <Card className="border-primary/20" data-testid="mlp-notify-card">
+              <CardContent className="p-4 flex items-center justify-between gap-3 flex-wrap">
+                <div className="min-w-0">
+                  <p className="font-semibold text-sm">Send the schedule to the players</p>
+                  <p className="text-xs text-muted-foreground">
+                    Every player gets an email with their own team's matches, the start time and the club's address.{" "}
+                    {event.scheduleNotifiedAt ? `Last sent ${new Date(event.scheduleNotifiedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}. Send it again after you change a date.` : "Not sent yet."}
+                  </p>
+                </div>
+                <Confirm title={event.scheduleNotifiedAt ? "Send the schedule again?" : "Send the schedule to every player?"}
+                  text={`Each player on the ${activeTeams.length} teams gets one email with their team's schedule and where to go. Check the dates and the club address (Club details) first: this cannot be unsent.`}
+                  action="Send the emails"
+                  onConfirm={async () => {
+                    try {
+                      const r: any = await apiFetch(`/api/mlp-events/${event.id}/notify-schedule`, { method: "POST" });
+                      await run(async () => r, `Sent to ${r.players} ${r.players === 1 ? "player" : "players"} on ${r.teams} ${r.teams === 1 ? "team" : "teams"}${r.hasAddress ? "" : ". Tip: add your street address in Club details"}`);
+                    } catch (err: any) { await run(async () => { throw err; }); }
+                  }}
+                  trigger={<Button size="sm" variant={event.scheduleNotifiedAt ? "outline" : "default"} data-testid="btn-mlp-notify">{event.scheduleNotifiedAt ? "Send again" : "Notify the players"}</Button>} />
+              </CardContent>
+            </Card>
+          )}
+
           {canManage && regularComplete && playoffs.length === 0 && (
             <Card className="border-primary/30">
               <CardContent className="p-4 space-y-2">

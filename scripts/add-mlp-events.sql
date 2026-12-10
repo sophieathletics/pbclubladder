@@ -74,3 +74,9 @@ CREATE TABLE IF NOT EXISTS mlp_team_invites (
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT mlp_team_invites_agent_team UNIQUE (free_agent_id, team_id)
 );
+
+-- Club address, uploaded logos, schedule email date (safe to run more than once).
+ALTER TABLE IF EXISTS clubs ADD COLUMN IF NOT EXISTS address text;
+ALTER TABLE IF EXISTS clubs ADD COLUMN IF NOT EXISTS zip text;
+ALTER TABLE IF EXISTS mlp_events ADD COLUMN IF NOT EXISTS schedule_notified_at timestamptz;
+CREATE TABLE IF NOT EXISTS club_logos (club_id uuid PRIMARY KEY REFERENCES clubs(id) ON DELETE CASCADE, mime text NOT NULL, data text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());

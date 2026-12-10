@@ -78,6 +78,8 @@ app.use(cors(corsOptions));
 // The route itself uses express.raw() and is exposed at /api/payments/webhook.
 app.use("/api", paymentsRouter);
 
+// Logo uploads carry an image, so they get a larger body limit than the default.
+app.use(/^\/api\/clubs\/[^/]+\/logo$/, express.json({ limit: "700kb" }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
