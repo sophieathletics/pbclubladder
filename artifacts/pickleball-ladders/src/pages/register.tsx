@@ -213,9 +213,9 @@ export default function Register() {
                   className="mt-0.5"
                 />
                 <span className="text-xs text-muted-foreground leading-snug">
-                  I agree to share my email and phone number with the other team
-                  if no overlapping availability slot is found, so we can
-                  coordinate a match time directly.
+                  I agree to share my email and phone number with my club's
+                  admins and, when needed to schedule a match, with the
+                  other team.
                 </span>
               </label>
 

@@ -282,13 +282,16 @@ router.get("/clubs/:slug/manage", requireAuth, async (req, res): Promise<void> =
     .where(eq(laddersTable.clubId, club.id)).orderBy(asc(laddersTable.name));
   const enrichedLadders = await Promise.all(ladders.map(enrichLadder));
 
-  const members = await db.select({
+  // The phone number is only passed on for members who agreed to share their contact details.
+  const members = (await db.select({
     id: playersTable.id, fullName: playersTable.fullName, email: playersTable.email,
+    phone: playersTable.phone, shareContact: playersTable.shareContact,
     role: clubMembersTable.role, joinedAt: clubMembersTable.joinedAt,
   }).from(clubMembersTable)
     .innerJoin(playersTable, eq(clubMembersTable.playerId, playersTable.id))
     .where(eq(clubMembersTable.clubId, club.id))
-    .orderBy(asc(playersTable.fullName));
+    .orderBy(asc(playersTable.fullName)))
+    .map(({ shareContact, phone, ...m }) => ({ ...m, phone: shareContact ? phone : null }));
 
   const seasonToLadder = new Map<string, string>();
   for (const l of enrichedLadders) if (l.activeSeason) seasonToLadder.set(l.activeSeason.id, l.id);

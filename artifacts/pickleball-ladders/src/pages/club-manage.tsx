@@ -142,7 +142,7 @@ function MembersPanel({ slug, members }: { slug: string; members: any[] }) {
                     {m.fullName}
                     {m.role === "admin" && <Badge className="text-xs">Admin</Badge>}
                   </div>
-                  <p className="text-xs text-muted-foreground truncate">{m.email} · Joined {new Date(m.joinedAt).toLocaleDateString()}</p>
+                  <p className="text-xs text-muted-foreground truncate">{m.email}{m.phone ? ` · ${m.phone}` : ""} · Joined {new Date(m.joinedAt).toLocaleDateString()}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {m.role === "admin" ? (
