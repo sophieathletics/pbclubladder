@@ -7,7 +7,7 @@ import { eq, and, asc, desc, inArray, ne, sql } from "drizzle-orm";
 import {
   sendMlpSignupConfirmationEmail, sendMlpSignupAdminEmail, sendMlpTeamLeftAdminEmail,
   sendMlpSpotOpenedEmail, sendMlpSpotFilledAdminEmail,
-  sendMlpFreeAgentAdminEmail, sendMlpTeamInviteEmail, sendMlpInviteAnswerEmail, sendMlpPlacedEmail, sendMlpTeammateEmails,
+  sendMlpFreeAgentAdminEmail, sendMlpTeamInviteEmail, sendMlpInviteAnswerEmail, sendMlpPlacedEmail, sendMlpTeammateEmails, sendMlpScoreEnteredEmail,
 } from "../lib/email";
 import { requireAuth, isClubAdmin, parseToken } from "../lib/auth";
 import {
@@ -816,6 +816,29 @@ router.put("/mlp-ties/:tieId/score", requireAuth, async (req, res): Promise<void
     .where(eq(mlpTiesTable.id, tie.id)).returning();
   if (tie.stage !== "regular") await syncPlayoffs(event.id);
   res.json({ ...updated, result });
+
+  // Once the match has a result, the captain(s) who did not enter it get the score by email.
+  if (!result.complete) return;
+  (async () => {
+    const sides = await db.select().from(mlpTeamsTable).where(inArray(mlpTeamsTable.id, [tie.teamAId, tie.teamBId]));
+    const teamA = sides.find((t) => t.id === tie.teamAId), teamB = sides.find((t) => t.id === tie.teamBId);
+    if (!teamA || !teamB) return;
+    const me = player.email.toLowerCase();
+    const to = [...new Set([teamA.captainEmail, teamB.captainEmail].filter((e): e is string => !!e && e !== me))];
+    if (to.length === 0) return;
+    const names: Record<string, string> = { wd: "Women's doubles", md: "Men's doubles", mx1: "Mixed doubles 1", mx2: "Mixed doubles 2", db: "Dreambreaker" };
+    const games = (["wd", "md", "mx1", "mx2", "db"] as const).filter((k) => parsed.scores[k])
+      .map((k) => ({ label: names[k], a: parsed.scores[k]![0], b: parsed.scores[k]![1] }));
+    const captainOf = [teamA, teamB].find((t) => t.captainEmail === me);
+    await sendMlpScoreEnteredEmail(to, {
+      eventId: event.id, leagueName: event.name, clubName: await clubNameOf(event.clubId),
+      label: tie.stage === "regular" ? `week ${tie.round}` : "championship day", date: tie.date,
+      teamA: teamA.name, teamB: teamB.name, changed: !!tie.winnerId,
+      enteredBy: captainOf ? `${captainOf.captainName ?? "The captain"} (captain of ${captainOf.name})` : "The club",
+      games, gamesA: result.gamesA, gamesB: result.gamesB, winner: result.winner === "A" ? teamA.name : teamB.name,
+      adminEmails: await clubAdminEmails(event.clubId),
+    });
+  })().catch(() => {});
 });
 
 // A team did not show up: the other team wins without a score. Club admins only. `teamId: null` undoes it.

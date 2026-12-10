@@ -30,6 +30,10 @@ function getResend(): Resend | null {
 }
 
 async function sendEmail(payload: EmailPayload): Promise<void> {
+  // Made-up addresses (demo leagues, tests) can never receive mail: skip them.
+  const real = (Array.isArray(payload.to) ? payload.to : [payload.to]).filter((e) => e && !/\.test$/i.test(e));
+  if (real.length === 0) return;
+  payload = { ...payload, to: real };
   const resend = getResend();
   if (!resend) {
     logger.warn({ to: payload.to, subject: payload.subject }, "RESEND_API_KEY not set, email not sent");
@@ -750,6 +754,33 @@ export async function sendMlpTeammateEmails(to: string[], i: MlpSignupInfo): Pro
          ${mlpRosterHtml(i.players)}
          <p>To see your team and your next match, log in on the site with this email address. If you have no account yet, create one with this same email.</p>
          <p>Entry fees are handled directly by the club. If you should not be on this team, tell your captain or the club.</p>`,
+        "Open the league", `${APP_URL}/mlp/${i.eventId}`,
+      ),
+    });
+  }
+}
+
+// A score was entered or changed: the captain(s) who did not enter it are told, with who to contact if it is wrong.
+export async function sendMlpScoreEnteredEmail(to: string[], i: {
+  eventId: string; leagueName: string; clubName?: string; label: string; date?: string | null;
+  teamA: string; teamB: string; enteredBy: string; changed: boolean;
+  games: { label: string; a: number; b: number }[]; gamesA: number; gamesB: number; winner: string; adminEmails: string[];
+}): Promise<void> {
+  const rows = i.games.map((g) =>
+    `<tr><td style="padding:4px 12px 4px 0;color:#555">${escapeHtml(g.label)}</td><td style="padding:4px 0"><strong>${g.a} - ${g.b}</strong></td></tr>`).join("");
+  const contacts = i.adminEmails.map((e) => `<a href="mailto:${escapeHtml(e)}">${escapeHtml(e)}</a>`).join(", ");
+  for (const email of to) {
+    await sendEmail({
+      fromName: i.clubName,
+      to: email,
+      subject: `${i.changed ? "Score changed" : "Score entered"}: ${i.teamA} vs ${i.teamB} (${i.leagueName})`,
+      html: baseTemplate(
+        `<h2 style="margin:0 0 12px;font-size:20px">${i.changed ? "A score was changed" : "A score was entered"}</h2>
+         <p>${escapeHtml(i.enteredBy)} ${i.changed ? "changed" : "entered"} the score for <strong>${escapeHtml(i.teamA)} vs ${escapeHtml(i.teamB)}</strong> in ${escapeHtml(i.leagueName)} (${escapeHtml(i.label)}${i.date ? `, ${formatEmailDate(i.date)}` : ""}).</p>
+         <p style="margin-bottom:4px">Scores are shown as ${escapeHtml(i.teamA)} - ${escapeHtml(i.teamB)}:</p>
+         <table style="border-collapse:collapse;font-size:14px">${rows}</table>
+         <p><strong>${escapeHtml(i.winner)}</strong> wins the match ${Math.max(i.gamesA, i.gamesB)} games to ${Math.min(i.gamesA, i.gamesB)}${i.gamesA === i.gamesB ? " and the dreambreaker" : ""}.</p>
+         <p>If the score isn't correct, reach out to ${contacts || "your club"}.</p>`,
         "Open the league", `${APP_URL}/mlp/${i.eventId}`,
       ),
     });
