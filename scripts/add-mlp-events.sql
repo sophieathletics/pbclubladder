@@ -54,3 +54,23 @@ ALTER TABLE mlp_ties ADD COLUMN IF NOT EXISTS forfeit_by uuid;
 -- Paid tick and waiting list (the server also adds these columns by itself when it starts).
 ALTER TABLE mlp_teams ADD COLUMN IF NOT EXISTS paid boolean NOT NULL DEFAULT false;
 ALTER TABLE mlp_teams ADD COLUMN IF NOT EXISTS waitlisted boolean NOT NULL DEFAULT false;
+
+-- Players looking for a team (the server also creates these tables by itself when it starts).
+CREATE TABLE IF NOT EXISTS mlp_free_agents (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_id uuid NOT NULL REFERENCES mlp_events(id) ON DELETE CASCADE,
+  player_id uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  gender text NOT NULL,
+  level text NOT NULL,
+  note text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT mlp_free_agents_event_player UNIQUE (event_id, player_id)
+);
+CREATE TABLE IF NOT EXISTS mlp_team_invites (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  free_agent_id uuid NOT NULL REFERENCES mlp_free_agents(id) ON DELETE CASCADE,
+  team_id uuid NOT NULL REFERENCES mlp_teams(id) ON DELETE CASCADE,
+  status text NOT NULL DEFAULT 'pending',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT mlp_team_invites_agent_team UNIQUE (free_agent_id, team_id)
+);

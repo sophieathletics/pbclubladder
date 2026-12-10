@@ -17,3 +17,4 @@ export * from "./passwordResetTokens";
 export * from "./matchAttendance";
 export * from "./sessionLadders";
 export * from "./mlpEvents";
+export * from "./mlpFreeAgents";

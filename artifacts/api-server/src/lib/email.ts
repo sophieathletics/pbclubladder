@@ -524,7 +524,11 @@ interface MlpSignupInfo {
   firstDate?: string | null; startTime?: string | null; location?: string | null;
   teamCount: number; maxTeams?: number | null;
   waitlistPosition?: number | null;
+  addedByClub?: boolean;
 }
+
+// Whether this server can send email at all (no key, no email). Safe to expose: it is a yes/no.
+export const emailConfigured = (): boolean => !!process.env.RESEND_API_KEY;
 
 function mlpRosterHtml(players: MlpSignupInfo["players"]): string {
   const rows = players.map((p) =>
@@ -563,7 +567,7 @@ export async function sendMlpSignupConfirmationEmail(to: string, i: MlpSignupInf
     subject: `Your team ${i.teamName} is signed up: ${i.leagueName}`,
     html: baseTemplate(
       `<h2 style="margin:0 0 12px;font-size:20px">Your team is signed up</h2>
-       <p><strong>${escapeHtml(i.teamName)}</strong> is registered for <strong>${escapeHtml(i.leagueName)}</strong> at ${escapeHtml(i.clubName)}.</p>
+       <p>${i.addedByClub ? "The club added your team. " : ""}<strong>${escapeHtml(i.teamName)}</strong> is registered for <strong>${escapeHtml(i.leagueName)}</strong> at ${escapeHtml(i.clubName)}.</p>
        ${mlpWhenHtml(i)}
        <p style="margin-bottom:0">Your roster:</p>
        ${mlpRosterHtml(i.players)}
@@ -647,3 +651,66 @@ export async function sendMlpSpotFilledAdminEmail(to: string[], i: { eventId: st
     ),
   });
 }
+
+// ── MLP: players looking for a team ──────────────────────────────────────────
+
+interface MlpLeagueRef { eventId: string; leagueName: string; clubName?: string }
+const mlpLeagueUrl = (i: MlpLeagueRef) => `${APP_URL}/mlp/${i.eventId}`;
+
+export async function sendMlpFreeAgentAdminEmail(to: string[], i: MlpLeagueRef & { playerName: string; gender: string; level: string; note?: string | null }): Promise<void> {
+  if (to.length === 0) return;
+  await sendEmail({
+    to,
+    subject: `Player looking for a team in ${i.leagueName}: ${i.playerName}`,
+    html: baseTemplate(
+      `<h2 style="margin:0 0 12px;font-size:20px">A player is looking for a team</h2>
+       <p><strong>${escapeHtml(i.playerName)}</strong> (${i.gender === "M" ? "man" : "woman"}, level ${escapeHtml(i.level)}) would like to play in <strong>${escapeHtml(i.leagueName)}</strong> and has no team.</p>
+       ${i.note ? `<p>Their note: ${escapeHtml(i.note)}</p>` : ""}
+       <p>You can place the player on a team from the Teams tab. Captains can also invite the player themselves.</p>`,
+      "Open the league", mlpLeagueUrl(i),
+    ),
+  });
+}
+
+export async function sendMlpTeamInviteEmail(to: string, i: MlpLeagueRef & { teamName: string; captainName: string }): Promise<void> {
+  await sendEmail({
+    to,
+    subject: `${i.teamName} invites you to join their team: ${i.leagueName}`,
+    html: baseTemplate(
+      `<h2 style="margin:0 0 12px;font-size:20px">You are invited to join a team</h2>
+       <p>${escapeHtml(i.captainName)}, captain of <strong>${escapeHtml(i.teamName)}</strong>, invites you to join the team in <strong>${escapeHtml(i.leagueName)}</strong>.</p>
+       <p>Open the league page, logged in with this email, to accept or decline.</p>`,
+      "See the invitation", mlpLeagueUrl(i),
+    ),
+  });
+}
+
+export async function sendMlpInviteAnswerEmail(to: string, i: MlpLeagueRef & { teamName: string; playerFirstName: string; accepted: boolean }): Promise<void> {
+  await sendEmail({
+    to,
+    subject: i.accepted ? `${i.playerFirstName} joined ${i.teamName}` : `${i.playerFirstName} declined your invitation`,
+    html: baseTemplate(
+      i.accepted
+        ? `<h2 style="margin:0 0 12px;font-size:20px">Your invitation was accepted</h2>
+           <p>${escapeHtml(i.playerFirstName)} accepted and is now on the roster of <strong>${escapeHtml(i.teamName)}</strong> in <strong>${escapeHtml(i.leagueName)}</strong>.</p>
+           <p>The new player is not marked as paid yet. Entry fees are handled directly by the club.</p>`
+        : `<h2 style="margin:0 0 12px;font-size:20px">Your invitation was declined</h2>
+           <p>${escapeHtml(i.playerFirstName)} declined the invitation to join <strong>${escapeHtml(i.teamName)}</strong> in <strong>${escapeHtml(i.leagueName)}</strong>.</p>`,
+      "Open the league", mlpLeagueUrl(i),
+    ),
+  });
+}
+
+export async function sendMlpPlacedEmail(to: string, i: MlpLeagueRef & { teamName: string; isNewTeam: boolean }): Promise<void> {
+  await sendEmail({
+    to,
+    subject: `You are on a team: ${i.teamName} (${i.leagueName})`,
+    html: baseTemplate(
+      `<h2 style="margin:0 0 12px;font-size:20px">You have a team</h2>
+       <p>The club placed you on <strong>${escapeHtml(i.teamName)}</strong> in <strong>${escapeHtml(i.leagueName)}</strong>${i.isNewTeam ? ", a new team of which you are the captain for now" : ""}.</p>
+       <p>Log in with this email to see your team and your next match. Entry fees are handled directly by the club.</p>`,
+      "Open the league", mlpLeagueUrl(i),
+    ),
+  });
+}
+

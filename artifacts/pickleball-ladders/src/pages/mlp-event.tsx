@@ -22,6 +22,7 @@ import { apiFetch } from "@/lib/api-base";
 import { formatSessionDate } from "@/lib/session-ladder-labels";
 import { stageLabel, stageOrder, championshipPreview, ordinal } from "@/lib/mlp-labels";
 import { SkipDatesInput } from "@/components/skip-dates-input";
+import { LookingForTeamCard, FreeAgentsList } from "@/components/mlp-free-agents";
 import { CalendarDays, MapPin, Clock, Trophy, Pencil, Trash2, Star } from "lucide-react";
 
 type View = any;
@@ -207,6 +208,11 @@ function EventView({ data }: { data: View }) {
         </Card>
       )}
 
+      {event.signupOpen && event.isActive && memberTeams.length === 0 && myWaitlist.length === 0 && (
+        <LookingForTeamCard eventId={event.id} mine={data.myFreeAgent ?? null} loggedIn={!!token} run={run}
+          defaultGender={(me as any)?.sex === "male" ? "M" : (me as any)?.sex === "female" ? "F" : ""} />
+      )}
+
       <Tabs defaultValue="schedule">
         <TabsList className="mb-4 flex-wrap h-auto">
           <TabsTrigger value="schedule">Schedule</TabsTrigger>
@@ -370,6 +376,7 @@ function EventView({ data }: { data: View }) {
               ))}
             </>
           )}
+          <FreeAgentsList agents={data.freeAgents ?? []} teams={[...teams, ...waitlist]} canManage={canManage} canInvite={ties.length === 0} run={run} />
           {canManage && ties.length === 0 && event.maxTeams != null && teams.length >= event.maxTeams && (
             <p className="text-sm text-muted-foreground">This league is full: {teams.length} of {event.maxTeams} teams. Raise the maximum in Settings to add more.</p>
           )}

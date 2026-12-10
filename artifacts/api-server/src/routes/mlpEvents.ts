@@ -1,9 +1,13 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { db, clubsTable, clubMembersTable, playersTable, mlpEventsTable, mlpTeamsTable, mlpTiesTable, type MlpPlayer } from "@workspace/db";
+import {
+  db, clubsTable, clubMembersTable, playersTable, mlpEventsTable, mlpTeamsTable, mlpTiesTable,
+  mlpFreeAgentsTable, mlpTeamInvitesTable, type MlpPlayer,
+} from "@workspace/db";
 import { eq, and, asc, desc, inArray, ne, sql } from "drizzle-orm";
 import {
   sendMlpSignupConfirmationEmail, sendMlpSignupAdminEmail, sendMlpTeamLeftAdminEmail,
   sendMlpSpotOpenedEmail, sendMlpSpotFilledAdminEmail,
+  sendMlpFreeAgentAdminEmail, sendMlpTeamInviteEmail, sendMlpInviteAnswerEmail, sendMlpPlacedEmail,
 } from "../lib/email";
 import { requireAuth, isClubAdmin, parseToken } from "../lib/auth";
 import {
@@ -187,6 +191,32 @@ async function syncPlayoffsOnce(eventId: string): Promise<void> {
   }
 }
 
+// ── Players looking for a team ────────────────────────────────────────────────
+
+const MAX_ROSTER = 12;
+const firstNameOf = (p: { firstName: string | null; fullName: string }) => p.firstName || p.fullName.split(" ")[0] || "Player";
+const lastNameOf = (p: { lastName: string | null; fullName: string }) => p.lastName || p.fullName.split(" ").slice(1).join(" ") || "-";
+
+// Players on the list who are not on any team of the league yet (a team may have added them by hand).
+async function openFreeAgents(eventId: string, everyTeam: Team[]) {
+  const onTeam = new Set(everyTeam.flatMap((t) => teamPlayers(t).map((p) => p.email)));
+  const rows = await db.select({ agent: mlpFreeAgentsTable, player: playersTable }).from(mlpFreeAgentsTable)
+    .innerJoin(playersTable, eq(mlpFreeAgentsTable.playerId, playersTable.id))
+    .where(eq(mlpFreeAgentsTable.eventId, eventId)).orderBy(asc(mlpFreeAgentsTable.createdAt))
+    .catch(() => []);
+  return rows.filter((r) => !onTeam.has(r.player.email.toLowerCase()));
+}
+
+// Puts a listed player on a team's roster (not paid yet) and takes them off the list.
+async function addAgentToTeam(agent: typeof mlpFreeAgentsTable.$inferSelect, player: Player, team: Team): Promise<string | null> {
+  const players = teamPlayers(team);
+  if (players.length >= MAX_ROSTER) return `${team.name} already has ${MAX_ROSTER} players.`;
+  const next = [...players, { firstName: firstNameOf(player), lastName: lastNameOf(player), gender: agent.gender === "M" ? "M" as const : "F" as const, email: player.email.toLowerCase(), paid: false }];
+  await db.update(mlpTeamsTable).set({ players: next, paid: false }).where(eq(mlpTeamsTable.id, team.id));
+  await db.delete(mlpFreeAgentsTable).where(eq(mlpFreeAgentsTable.id, agent.id));
+  return null;
+}
+
 // ── Public ────────────────────────────────────────────────────────────────────
 
 router.get("/mlp-events", async (req, res): Promise<void> => {
@@ -234,10 +264,35 @@ router.get("/mlp-events/:id", async (req, res): Promise<void> => {
     ...(canManage ? { captainEmail: t.captainEmail } : {}),
   });
 
+  const agents = await openFreeAgents(event.id, [...teams, ...waiting]);
+  const invites = agents.length === 0 ? [] : await db.select().from(mlpTeamInvitesTable)
+    .where(inArray(mlpTeamInvitesTable.freeAgentId, agents.map((a) => a.agent.id))).catch(() => []);
+  const captainOf = teams.filter(isMine).map((t) => t.id);
+  const teamName = new Map(teams.map((t) => [t.id, t.name]));
+  const mine = player ? agents.find((a) => a.agent.playerId === player.id) : undefined;
+
   res.json({
     event,
     club: club ? { slug: club.slug, name: club.name } : null,
     canManage,
+    // Players looking for a team. The club sees everything; a captain sees first name, gender and level only.
+    freeAgentCount: agents.length,
+    freeAgents: canManage
+      ? agents.map(({ agent, player: p }) => ({
+        id: agent.id, firstName: firstNameOf(p), lastName: lastNameOf(p), email: p.email, gender: agent.gender, level: agent.level, note: agent.note,
+        invites: invites.filter((i) => i.freeAgentId === agent.id).map((i) => ({ teamName: teamName.get(i.teamId) ?? "?", status: i.status })),
+      }))
+      : captainOf.length > 0
+        ? agents.filter(({ agent }) => agent.playerId !== player?.id).map(({ agent, player: p }) => ({
+          id: agent.id, firstName: firstNameOf(p), gender: agent.gender, level: agent.level,
+          myInvite: invites.find((i) => i.freeAgentId === agent.id && captainOf.includes(i.teamId))?.status ?? null,
+        }))
+        : [],
+    myFreeAgent: mine ? {
+      gender: mine.agent.gender, level: mine.agent.level, note: mine.agent.note,
+      invites: invites.filter((i) => i.freeAgentId === mine.agent.id && i.status === "pending" && teamName.has(i.teamId))
+        .map((i) => ({ id: i.id, teamName: teamName.get(i.teamId) })),
+    } : null,
     myTeamIds: teams.filter(isMine).map((t) => t.id),
     // Teams I play for (captain included), matched on the email the club entered for me.
     myMemberTeamIds: myEmail ? teams.filter((t) => teamPlayers(t).some((p) => p.email === myEmail)).map((t) => t.id) : [],
@@ -402,6 +457,15 @@ router.post("/mlp-events/:id/teams", requireAuth, async (req, res): Promise<void
   if ("error" in parsed) { res.status(400).json({ error: parsed.error }); return; }
   const [team] = await db.insert(mlpTeamsTable).values({ eventId: event.id, ...parsed.values }).returning();
   res.status(201).json(team);
+
+  // The captain is told their team is in, with the roster the club entered.
+  const [club] = await db.select({ name: clubsTable.name }).from(clubsTable).where(eq(clubsTable.id, event.clubId)).limit(1);
+  sendMlpSignupConfirmationEmail(parsed.values.captainEmail, {
+    eventId: event.id, leagueName: event.name, clubName: club?.name ?? "the club", teamName: team.name,
+    captainName: parsed.values.captainName, players: parsed.values.players,
+    firstDate: event.firstDate, startTime: event.startTime, location: event.location,
+    teamCount: 0, maxTeams: event.maxTeams, addedByClub: true,
+  }).catch(() => {});
 });
 
 // A captain registers their own team. The captain is always the logged-in account.
@@ -660,6 +724,141 @@ router.put("/mlp-ties/:tieId/forfeit", requireAuth, async (req, res): Promise<vo
       .where(eq(mlpTiesTable.id, tie.id));
   }
   if (tie.stage !== "regular") await syncPlayoffs(event.id);
+  res.json({ success: true });
+});
+
+// ── Players looking for a team: routes ────────────────────────────────────────
+
+const openForPlayers = async (event: Event) => {
+  const [club] = await db.select({ status: clubsTable.status, name: clubsTable.name }).from(clubsTable).where(eq(clubsTable.id, event.clubId)).limit(1);
+  return event.isActive && club?.status === "approved" ? club : null;
+};
+
+// A player without a team puts themselves on the list (or updates their entry).
+router.post("/mlp-events/:id/free-agents", requireAuth, async (req, res): Promise<void> => {
+  const player = (req as any).player as Player;
+  const event = await loadEvent(param(req, "id"), res);
+  if (!event) return;
+  const club = await openForPlayers(event);
+  if (!club) { res.status(404).json({ error: "Event not found" }); return; }
+  if (!event.signupOpen) { res.status(403).json({ error: "Sign-up is not open for this league." }); return; }
+  if (!player.emailVerified) { res.status(403).json({ error: "Please verify your email first (see the banner at the top of the page)." }); return; }
+  const gender = req.body?.gender, level = clean(req.body?.level)?.slice(0, 40), note = clean(req.body?.note)?.slice(0, 300) ?? null;
+  if (gender !== "F" && gender !== "M") { res.status(400).json({ error: "Choose woman or man" }); return; }
+  if (!level) { res.status(400).json({ error: "Tell us your level" }); return; }
+  const everyTeam = [...await eventTeams(event.id), ...await waitingTeams(event.id)];
+  const email = player.email.toLowerCase();
+  if (everyTeam.some((t) => teamPlayers(t).some((p) => p.email === email))) { res.status(409).json({ error: "You are already on a team in this league." }); return; }
+  const [existing] = await db.select().from(mlpFreeAgentsTable)
+    .where(and(eq(mlpFreeAgentsTable.eventId, event.id), eq(mlpFreeAgentsTable.playerId, player.id))).limit(1);
+  if (existing) {
+    await db.update(mlpFreeAgentsTable).set({ gender, level, note }).where(eq(mlpFreeAgentsTable.id, existing.id));
+    res.json({ success: true });
+    return;
+  }
+  await db.insert(mlpFreeAgentsTable).values({ eventId: event.id, playerId: player.id, gender, level, note });
+  res.status(201).json({ success: true });
+  clubAdminEmails(event.clubId).then((to) => sendMlpFreeAgentAdminEmail(to, {
+    eventId: event.id, leagueName: event.name, playerName: player.fullName, gender, level, note,
+  })).catch(() => {});
+});
+
+router.delete("/mlp-events/:id/free-agents/me", requireAuth, async (req, res): Promise<void> => {
+  const player = (req as any).player as Player;
+  const event = await loadEvent(param(req, "id"), res);
+  if (!event) return;
+  await db.delete(mlpFreeAgentsTable).where(and(eq(mlpFreeAgentsTable.eventId, event.id), eq(mlpFreeAgentsTable.playerId, player.id)));
+  res.json({ success: true });
+});
+
+async function loadAgent(req: Request, res: Response) {
+  const id = param(req, "agentId");
+  const [row] = /^[0-9a-f-]{36}$/i.test(id)
+    ? await db.select({ agent: mlpFreeAgentsTable, player: playersTable }).from(mlpFreeAgentsTable)
+      .innerJoin(playersTable, eq(mlpFreeAgentsTable.playerId, playersTable.id)).where(eq(mlpFreeAgentsTable.id, id)).limit(1)
+    : [];
+  if (!row) { res.status(404).json({ error: "This player is no longer on the list" }); return null; }
+  const event = await loadEvent(row.agent.eventId, res);
+  return event ? { ...row, event } : null;
+}
+
+// A captain invites a listed player to their team. Captains never see the player's email.
+router.post("/mlp-free-agents/:agentId/invite", requireAuth, async (req, res): Promise<void> => {
+  const me = (req as any).player as Player;
+  const ctx = await loadAgent(req, res);
+  if (!ctx) return;
+  const [team] = (await eventTeams(ctx.event.id)).filter((t) => t.captainEmail === me.email.toLowerCase() && !t.withdrawnAt);
+  if (!team) { res.status(403).json({ error: "Only the captain of a team in this league can invite a player" }); return; }
+  if (await hasSchedule(ctx.event.id)) { res.status(409).json({ error: "The schedule is made. Ask a club admin to add a player to your team." }); return; }
+  if (teamPlayers(team).length >= MAX_ROSTER) { res.status(409).json({ error: `Your team already has ${MAX_ROSTER} players.` }); return; }
+  const [existing] = await db.select().from(mlpTeamInvitesTable)
+    .where(and(eq(mlpTeamInvitesTable.freeAgentId, ctx.agent.id), eq(mlpTeamInvitesTable.teamId, team.id))).limit(1);
+  if (existing) { res.status(409).json({ error: existing.status === "declined" ? "This player declined your invitation." : "You already invited this player." }); return; }
+  await db.insert(mlpTeamInvitesTable).values({ freeAgentId: ctx.agent.id, teamId: team.id });
+  res.status(201).json({ success: true });
+  sendMlpTeamInviteEmail(ctx.player.email, { eventId: ctx.event.id, leagueName: ctx.event.name, teamName: team.name, captainName: team.captainName ?? "The captain" }).catch(() => {});
+});
+
+// The invited player answers.
+router.post("/mlp-invites/:inviteId/:answer", requireAuth, async (req, res): Promise<void> => {
+  const me = (req as any).player as Player;
+  const answer = param(req, "answer"), id = param(req, "inviteId");
+  if (answer !== "accept" && answer !== "decline") { res.status(404).json({ error: "Not found" }); return; }
+  const [row] = /^[0-9a-f-]{36}$/i.test(id)
+    ? await db.select({ invite: mlpTeamInvitesTable, agent: mlpFreeAgentsTable, team: mlpTeamsTable }).from(mlpTeamInvitesTable)
+      .innerJoin(mlpFreeAgentsTable, eq(mlpTeamInvitesTable.freeAgentId, mlpFreeAgentsTable.id))
+      .innerJoin(mlpTeamsTable, eq(mlpTeamInvitesTable.teamId, mlpTeamsTable.id))
+      .where(eq(mlpTeamInvitesTable.id, id)).limit(1)
+    : [];
+  if (!row || row.agent.playerId !== me.id || row.invite.status !== "pending") { res.status(404).json({ error: "This invitation is no longer open" }); return; }
+  const [event] = await db.select().from(mlpEventsTable).where(eq(mlpEventsTable.id, row.agent.eventId)).limit(1);
+  if (answer === "accept") {
+    if (row.team.withdrawnAt) { res.status(409).json({ error: "This team has left the league." }); return; }
+    const problem = await addAgentToTeam(row.agent, me, row.team);
+    if (problem) { res.status(409).json({ error: problem }); return; }
+  } else {
+    await db.update(mlpTeamInvitesTable).set({ status: "declined" }).where(eq(mlpTeamInvitesTable.id, row.invite.id));
+  }
+  res.json({ success: true });
+  if (row.team.captainEmail && event) {
+    sendMlpInviteAnswerEmail(row.team.captainEmail, { eventId: event.id, leagueName: event.name, teamName: row.team.name, playerFirstName: firstNameOf(me), accepted: answer === "accept" }).catch(() => {});
+  }
+});
+
+// The club places a listed player: on an existing team, or as captain of a new team.
+router.post("/mlp-free-agents/:agentId/place", requireAuth, async (req, res): Promise<void> => {
+  const ctx = await loadAgent(req, res);
+  if (!ctx) return;
+  if (!(await isClubAdmin((req as any).player, ctx.event.clubId))) { res.status(403).json({ error: "Not an admin of this club" }); return; }
+  const newTeamName = clean(req.body?.newTeamName);
+  let placedOn: string;
+  if (newTeamName) {
+    const blocked = await cannotAddTeam(ctx.event);
+    if (blocked) { res.status(409).json({ error: blocked }); return; }
+    const everyTeam = [...await eventTeams(ctx.event.id), ...await waitingTeams(ctx.event.id)];
+    if (everyTeam.some((t) => t.name.toLowerCase() === newTeamName.toLowerCase())) { res.status(409).json({ error: "That team name is already taken in this league." }); return; }
+    const email = ctx.player.email.toLowerCase();
+    const captain: MlpPlayer = { firstName: firstNameOf(ctx.player), lastName: lastNameOf(ctx.player), gender: ctx.agent.gender === "M" ? "M" : "F", email, isCaptain: true, paid: false };
+    await db.insert(mlpTeamsTable).values({ eventId: ctx.event.id, name: newTeamName, players: [captain], captainName: `${captain.firstName} ${captain.lastName}`, captainEmail: email });
+    await db.delete(mlpFreeAgentsTable).where(eq(mlpFreeAgentsTable.id, ctx.agent.id));
+    placedOn = newTeamName;
+  } else {
+    const [team] = await db.select().from(mlpTeamsTable)
+      .where(and(eq(mlpTeamsTable.id, String(req.body?.teamId ?? "")), eq(mlpTeamsTable.eventId, ctx.event.id))).limit(1).catch(() => []);
+    if (!team) { res.status(400).json({ error: "Choose a team" }); return; }
+    const problem = await addAgentToTeam(ctx.agent, ctx.player, team);
+    if (problem) { res.status(409).json({ error: problem }); return; }
+    placedOn = team.name;
+  }
+  res.json({ success: true });
+  sendMlpPlacedEmail(ctx.player.email, { eventId: ctx.event.id, leagueName: ctx.event.name, teamName: placedOn, isNewTeam: !!newTeamName }).catch(() => {});
+});
+
+router.delete("/mlp-free-agents/:agentId", requireAuth, async (req, res): Promise<void> => {
+  const ctx = await loadAgent(req, res);
+  if (!ctx) return;
+  if (!(await isClubAdmin((req as any).player, ctx.event.clubId))) { res.status(403).json({ error: "Not an admin of this club" }); return; }
+  await db.delete(mlpFreeAgentsTable).where(eq(mlpFreeAgentsTable.id, ctx.agent.id));
   res.json({ success: true });
 });
 
