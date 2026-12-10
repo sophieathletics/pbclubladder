@@ -77,7 +77,7 @@ export function SessionLaddersManager({ clubId, clubSlug }: { clubId: string; cl
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
                     {l.maxPlayers ? `${l.entryCount} of ${l.maxPlayers}` : l.entryCount} {l.partnerMode === "fixed" ? "pairs" : "players"}{l.waitingCount > 0 ? ` (+${l.waitingCount} waiting)` : ""} · {l.sessions.length} {l.sessions.length === 1 ? "session" : "sessions"}
-                    {l.sessions[0] && ` · starts ${formatSessionDate(l.sessions[0].date)}`}
+                    {l.sessions[0] ? ` · starts ${formatSessionDate(l.sessions[0].date)}${l.startTime ? `, ${l.startTime}` : ""}` : l.startTime ? ` · ${l.startTime}` : ""}
                   </p>
                 </div>
                 <Button size="sm" variant="outline" asChild className="shrink-0" data-testid={`btn-open-weekly-${l.id}`}>

@@ -77,7 +77,7 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
                   <p className="text-xs text-muted-foreground mt-0.5">
                     {e.maxTeams ? `${e.teamCount} of ${e.maxTeams} teams` : `${e.teamCount} ${e.teamCount === 1 ? "team" : "teams"}`}
                     {e.weekCount > 0 ? ` · ${e.weekCount} weeks + championship day` : " · schedule not made yet"}
-                    {e.firstDate && ` · starts ${formatSessionDate(e.firstDate)}`}
+                    {e.firstDate ? ` · starts ${formatSessionDate(e.firstDate)}${e.startTime ? `, ${e.startTime}` : ""}` : e.startTime ? ` · ${e.startTime}` : ""}
                   </p>
                 </div>
                 <Button size="sm" variant="outline" asChild className="shrink-0" data-testid={`btn-open-mlp-${e.id}`}>
