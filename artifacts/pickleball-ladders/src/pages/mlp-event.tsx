@@ -23,7 +23,7 @@ import { formatSessionDate } from "@/lib/session-ladder-labels";
 import { stageLabel, stageOrder, championshipPreview, ordinal } from "@/lib/mlp-labels";
 import { SkipDatesInput } from "@/components/skip-dates-input";
 import { LookingForTeamCard, FreeAgentsList } from "@/components/mlp-free-agents";
-import { CalendarDays, MapPin, Clock, Trophy, Pencil, Trash2, Star } from "lucide-react";
+import { CalendarDays, MapPin, Clock, Trophy, Pencil, Trash2, Star, ArrowLeft } from "lucide-react";
 
 type View = any;
 type GameKey = "wd" | "md" | "mx1" | "mx2" | "db";
@@ -167,6 +167,7 @@ function ViewAsBar({ data, viewAs, setViewAs }: { data: View; viewAs: { as: stri
 function EventView({ data }: { data: View }) {
   const { event, club, canManage, myTeamIds, teams, ties, standings, regularComplete } = data;
   const run = useActions(event.id);
+  const [, goTo] = useLocation();
   const nameOf = useMemo(() => new Map<string, string>(teams.map((t: any) => [t.id, t.name])), [teams]);
   const regular = ties.filter((t: any) => t.stage === "regular");
   const playoffs = ties.filter((t: any) => t.stage !== "regular");
@@ -194,7 +195,16 @@ function EventView({ data }: { data: View }) {
   return (
     <div className="max-w-3xl mx-auto py-6 px-4">
       <div className="mb-5">
-        {club && <Link href={`/clubs/${club.slug}`} className="text-xs text-muted-foreground hover:text-primary">{club.name}</Link>}
+        <button type="button" data-testid="btn-mlp-back"
+          className="flex items-center gap-1 text-sm text-muted-foreground hover:text-primary mb-2 -ml-1"
+          onClick={() => {
+            // Back to wherever you came from; opened directly (a shared link), go to the club instead.
+            if (window.history.length > 1) window.history.back();
+            else goTo(club ? (canManage ? `/clubs/${club.slug}/manage` : `/clubs/${club.slug}`) : "/clubs");
+          }}>
+          <ArrowLeft className="w-4 h-4" /> Back
+        </button>
+        {club && <Link href={`/clubs/${club.slug}`} className="block text-xs text-muted-foreground hover:text-primary">{club.name}</Link>}
         <h1 className="text-2xl sm:text-3xl font-black">{event.name}</h1>
         <div className="flex flex-wrap gap-2 mt-2">
           <Badge>MLP league</Badge>
