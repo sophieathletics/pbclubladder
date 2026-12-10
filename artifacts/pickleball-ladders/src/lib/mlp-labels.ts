@@ -22,11 +22,11 @@ export function ordinal(n: number): string {
 }
 
 export function stageLabel(stage: string): string {
-  if (stage === "semi") return "Semi-final";
+  if (stage === "semi") return "Semi-final (winner plays the final, loser plays for 3rd place)";
   if (stage === "final") return "Final";
   if (stage === "bronze") return "Bronze match (3rd place)";
   let m = /^semi(\d+)$/.exec(stage);
-  if (m) return `Places ${m[1]} to ${Number(m[1]) + 3}: first match`;
+  if (m) return `Lower bracket semi-final (winner plays for ${ordinal(Number(m[1]))} place, loser for ${ordinal(Number(m[1]) + 2)} place)`;
   m = /^place(\d+)$/.exec(stage);
   if (m) return `${ordinal(Number(m[1]))} place match`;
   m = /^playin(\d+)$/.exec(stage);
