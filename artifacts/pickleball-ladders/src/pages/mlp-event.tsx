@@ -23,6 +23,7 @@ import { formatSessionDate } from "@/lib/session-ladder-labels";
 import { stageLabel, stageOrder, championshipPreview, ordinal } from "@/lib/mlp-labels";
 import { SkipDatesInput } from "@/components/skip-dates-input";
 import { LookingForTeamCard, FreeAgentsList } from "@/components/mlp-free-agents";
+import { TieLineups } from "@/components/mlp-lineups";
 import { CalendarDays, MapPin, Clock, Trophy, Pencil, Trash2, Star, ArrowLeft } from "lucide-react";
 
 type View = any;
@@ -411,7 +412,7 @@ function EventView({ data }: { data: View }) {
                 onDate={(date) => run(() => apiFetch(`/api/mlp-events/${event.id}/round-date`, { method: "PATCH", body: JSON.stringify({ round: "playoffs", date }) }))} />
               <div className="space-y-3">
                 {[...playoffs].sort((a: any, b: any) => stageOrder(a.stage) - stageOrder(b.stage) || a.round - b.round).map((t: any) => (
-                  <TieCard key={t.id} tie={t} label={stageLabel(t.stage)} nameOf={nameOf} canManage={canManage} canScore={canManage || myTeams.includes(t.teamAId) || myTeams.includes(t.teamBId)} run={run} myTeams={memberTeams} />
+                  <TieCard key={t.id} tie={t} label={stageLabel(t.stage)} nameOf={nameOf} canManage={canManage} teams={teams} captainOf={myTeams} canScore={canManage || myTeams.includes(t.teamAId) || myTeams.includes(t.teamBId)} run={run} myTeams={memberTeams} />
                 ))}
                 {playoffs.some((t: any) => !t.winnerId && /^(semi|playin)/.test(t.stage)) && (
                   <p className="text-sm text-muted-foreground">The second matches of the day appear here as soon as the first ones have a result.</p>
@@ -437,7 +438,7 @@ function EventView({ data }: { data: View }) {
                     onDate={(date) => run(() => apiFetch(`/api/mlp-events/${event.id}/round-date`, { method: "PATCH", body: JSON.stringify({ round: w, date }) }))} />
                   <div className="space-y-3">
                     {weekTies.map((t: any) => (
-                      <TieCard key={t.id} tie={t} nameOf={nameOf} run={run} myTeams={memberTeams} canManage={canManage}
+                      <TieCard key={t.id} tie={t} nameOf={nameOf} run={run} myTeams={memberTeams} canManage={canManage} teams={teams} captainOf={myTeams}
                         canScore={canManage || (playoffs.length === 0 && (myTeams.includes(t.teamAId) || myTeams.includes(t.teamBId)))} />
                     ))}
                     {resting.length > 0 && <p className="text-sm text-muted-foreground">Resting this week: {resting.map((t: any) => t.name).join(", ")}</p>}
@@ -576,8 +577,8 @@ function WeekHeader({ title, date, canManage, onDate }: { title: string; date?: 
   );
 }
 
-function TieCard({ tie, label, nameOf, canScore, canManage, run, myTeams }: {
-  tie: any; label?: string; nameOf: Map<string, string>; canScore: boolean; canManage: boolean; myTeams: string[];
+function TieCard({ tie, label, nameOf, canScore, canManage, run, myTeams, teams, captainOf }: {
+  tie: any; label?: string; nameOf: Map<string, string>; canScore: boolean; canManage: boolean; myTeams: string[]; teams: any[]; captainOf: string[];
   run: (fn: () => Promise<unknown>, success?: string) => Promise<boolean>;
 }) {
   const [editing, setEditing] = useState(false);
@@ -635,6 +636,7 @@ function TieCard({ tie, label, nameOf, canScore, canManage, run, myTeams }: {
                 {forfeit === tie.teamAId ? a : b} forfeited. {forfeit === tie.teamAId ? b : a} wins the match 4 games to 0, at the full score.
               </p>
             )}
+            <TieLineups tie={tie} a={a} b={b} teams={teams} captainOf={captainOf} canManage={canManage} run={run} />
             {forfeiting ? (
               <div className="mt-3 pt-3 border-t space-y-2">
                 <p className="text-sm">Which team forfeits? The other team wins 4 games to 0, at the full score for each game.</p>

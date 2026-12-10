@@ -851,3 +851,47 @@ export async function sendMlpScheduleEmail(to: string[], i: {
   }
 }
 
+type LineupNames = Record<"wd" | "md" | "mx1" | "mx2", string[]>;
+const LINEUP_ROWS: [keyof LineupNames, string][] = [["wd", "Women's doubles"], ["md", "Men's doubles"], ["mx1", "Mixed 1"], ["mx2", "Mixed 2"]];
+
+// Both lineups are in: each captain gets both, side by side.
+export async function sendMlpLineupsRevealedEmail(to: string[], i: MlpLeagueRef & {
+  label: string; date?: string | null; teamA: string; teamB: string; lineupA: LineupNames; lineupB: LineupNames;
+}): Promise<void> {
+  const cell = "padding:6px 12px 6px 0;vertical-align:top";
+  const rows = LINEUP_ROWS.map(([k, label]) =>
+    `<tr><td style="${cell};color:#555">${label}</td><td style="${cell}">${i.lineupA[k].map(escapeHtml).join("<br>")}</td><td style="${cell}">${i.lineupB[k].map(escapeHtml).join("<br>")}</td></tr>`).join("");
+  for (const email of to) {
+    await sendEmail({
+      fromName: i.clubName,
+      to: email,
+      subject: `Lineups are in: ${i.teamA} vs ${i.teamB} (${i.leagueName})`,
+      html: baseTemplate(
+        `<h2 style="margin:0 0 12px;font-size:20px">Both lineups are in</h2>
+         <p>Both captains have sent their lineup for <strong>${escapeHtml(i.teamA)} vs ${escapeHtml(i.teamB)}</strong> in ${escapeHtml(i.leagueName)} (${escapeHtml(i.label)}${i.date ? `, ${formatEmailDate(i.date)}` : ""}). Neither could see the other's before sending.</p>
+         <table style="border-collapse:collapse;font-size:14px">
+           <tr><td style="${cell}"></td><td style="${cell}"><strong>${escapeHtml(i.teamA)}</strong></td><td style="${cell}"><strong>${escapeHtml(i.teamB)}</strong></td></tr>
+           ${rows}
+         </table>
+         <p>The lineups are now locked. If a player cannot make it, ask a club admin to change yours.</p>`,
+        "Open the league", `${APP_URL}/mlp/${i.eventId}`,
+      ),
+    });
+  }
+}
+
+// One lineup is in: the other captain is told theirs is still missing (never what the lineup is).
+export async function sendMlpLineupWaitingEmail(to: string, i: MlpLeagueRef & { label: string; date?: string | null; myTeam: string; otherTeam: string }): Promise<void> {
+  await sendEmail({
+    fromName: i.clubName,
+    to,
+    subject: `Your lineup is needed: ${i.myTeam} vs ${i.otherTeam} (${i.leagueName})`,
+    html: baseTemplate(
+      `<h2 style="margin:0 0 12px;font-size:20px">Your lineup is needed</h2>
+       <p><strong>${escapeHtml(i.otherTeam)}</strong> has sent its lineup for your match in ${escapeHtml(i.leagueName)} (${escapeHtml(i.label)}${i.date ? `, ${formatEmailDate(i.date)}` : ""}).</p>
+       <p>It stays hidden until <strong>${escapeHtml(i.myTeam)}</strong> has sent one too. Choose who plays women's doubles, men's doubles and the two mixed games on the league page. Both lineups are shown as soon as yours is in.</p>`,
+      "Send my lineup", `${APP_URL}/mlp/${i.eventId}`,
+    ),
+  });
+}
+

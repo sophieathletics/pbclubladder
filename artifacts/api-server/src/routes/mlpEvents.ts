@@ -1,13 +1,13 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import {
   db, clubsTable, clubMembersTable, playersTable, mlpEventsTable, mlpTeamsTable, mlpTiesTable,
-  mlpFreeAgentsTable, mlpTeamInvitesTable, type MlpPlayer,
+  mlpFreeAgentsTable, mlpTeamInvitesTable, mlpLineupsTable, type MlpPlayer, type MlpLineup, type MlpLineupPlayer,
 } from "@workspace/db";
 import { gte, eq, and, asc, desc, inArray, ne, sql } from "drizzle-orm";
 import {
   sendMlpSignupConfirmationEmail, sendMlpSignupAdminEmail, sendMlpTeamLeftAdminEmail,
   sendMlpSpotOpenedEmail, sendMlpSpotFilledAdminEmail,
-  sendMlpFreeAgentAdminEmail, sendMlpTeamInviteEmail, sendMlpInviteAnswerEmail, sendMlpPlacedEmail, sendMlpTeammateEmails, sendMlpScoreEnteredEmail, sendMlpTeamRemovedEmail, sendMlpScheduleEmail,
+  sendMlpFreeAgentAdminEmail, sendMlpTeamInviteEmail, sendMlpInviteAnswerEmail, sendMlpPlacedEmail, sendMlpTeammateEmails, sendMlpScoreEnteredEmail, sendMlpTeamRemovedEmail, sendMlpScheduleEmail, sendMlpLineupsRevealedEmail, sendMlpLineupWaitingEmail,
 } from "../lib/email";
 import { oneAtATime } from "../lib/lock";
 import { requireAuth, isClubAdmin, playerFromToken } from "../lib/auth";
@@ -211,6 +211,7 @@ async function syncPlayoffsOnce(eventId: string): Promise<void> {
       await db.update(mlpTiesTable)
         .set({ teamAId: w.teamAId, teamBId: w.teamBId, scores: {}, winnerId: null, forfeitBy: null, updatedAt: new Date() })
         .where(eq(mlpTiesTable.id, existing.id));
+      await db.delete(mlpLineupsTable).where(eq(mlpLineupsTable.tieId, existing.id));
     }
   }
 }
@@ -299,6 +300,24 @@ router.get("/mlp-events/:id", async (req, res): Promise<void> => {
     ...(canManage ? { captainEmail: t.captainEmail } : {}),
   });
 
+  // Blind lineups: a team's lineup is shown to everyone once both teams have sent theirs.
+  // Until then only that team's own captain sees it. The club sees who has sent one, not what it is.
+  const lineupRows = ties.length === 0 ? [] : await db.select().from(mlpLineupsTable).where(inArray(mlpLineupsTable.tieId, ties.map((t) => t.id)));
+  const teamById = new Map(teams.map((t) => [t.id, t]));
+  const lineupView = (tie: Tie) => {
+    const a = lineupRows.find((l) => l.tieId === tie.id && l.teamId === tie.teamAId);
+    const b = lineupRows.find((l) => l.tieId === tie.id && l.teamId === tie.teamBId);
+    const revealed = !!a && !!b;
+    const show = (row: typeof a, teamId: string) => {
+      const team = teamById.get(teamId);
+      if (!row || !(revealed || (team && isMine(team)))) return null;
+      const withEmail = canManage || (team && isMine(team));
+      const names = (list: MlpLineupPlayer[]) => (list ?? []).map((p) => (withEmail ? p : { firstName: p.firstName, lastName: p.lastName }));
+      return { wd: names(row.lineup.wd), md: names(row.lineup.md), mx1: names(row.lineup.mx1), mx2: names(row.lineup.mx2) };
+    };
+    return { revealed, sentA: !!a, sentB: !!b, a: show(a, tie.teamAId), b: show(b, tie.teamBId) };
+  };
+
   const agents = await openFreeAgents(event.id, [...teams, ...waiting]);
   const invites = agents.length === 0 ? [] : await db.select().from(mlpTeamInvitesTable)
     .where(inArray(mlpTeamInvitesTable.freeAgentId, agents.map((a) => a.agent.id))).catch(() => []);
@@ -337,7 +356,7 @@ router.get("/mlp-events/:id", async (req, res): Promise<void> => {
     teams: teams.map(teamView),
     waitlist: waiting.map(teamView),
     myWaitlistTeamIds: waiting.filter(isMine).map((t) => t.id),
-    ties: ties.map((t) => ({ ...t, result: tieResult(t.scores ?? {}) })),
+    ties: ties.map((t) => ({ ...t, result: tieResult(t.scores ?? {}), lineups: lineupView(t) })),
     standings: seasonStandings(teams, ties, event.gamePoints),
     regularComplete: regular.length > 0 && regular.every((t) => t.winnerId),
     placings: finalPlacings(Array.isArray(event.playoffSeeds) && event.playoffSeeds.length > 0 ? event.playoffSeeds : rankedActive(teams, ties, event.gamePoints), ties.filter((t) => t.stage !== "regular")),
@@ -900,6 +919,101 @@ router.put("/mlp-ties/:tieId/score", requireAuth, oneAtATime((req) => `mlptie:${
       adminEmails: await clubAdminEmails(event.clubId),
     });
   })().catch(() => {});
+});
+
+// ── Blind lineups ─────────────────────────────────────────────────────────────
+// Each captain chooses who plays the four games of a match. Nobody sees the other team's
+// lineup until both are in; from then on both are shown and only a club admin can change one.
+
+const LINEUP_GAMES = ["wd", "md", "mx1", "mx2"] as const;
+const LINEUP_LABEL: Record<(typeof LINEUP_GAMES)[number], string> = { wd: "Women's doubles", md: "Men's doubles", mx1: "Mixed 1", mx2: "Mixed 2" };
+
+function cleanLineup(input: any, roster: MlpPlayer[]): { error: string } | { lineup: MlpLineup } {
+  if (!input || typeof input !== "object") return { error: "The lineup is missing" };
+  const byEmail = new Map(roster.filter((p) => p.email).map((p) => [p.email!.toLowerCase(), p]));
+  const out = {} as MlpLineup;
+  for (const g of LINEUP_GAMES) {
+    const picks = Array.isArray(input[g]) ? input[g].map((e: unknown) => String(e ?? "").trim().toLowerCase()) : [];
+    if (picks.length !== 2 || picks.some((e: string) => !e)) return { error: `${LINEUP_LABEL[g]}: choose two players` };
+    if (picks[0] === picks[1]) return { error: `${LINEUP_LABEL[g]}: choose two different players` };
+    const people = picks.map((e: string) => byEmail.get(e));
+    if (people.some((p: MlpPlayer | undefined) => !p)) return { error: `${LINEUP_LABEL[g]}: every player must be on the team's roster` };
+    const women = people.filter((p: MlpPlayer) => p.gender === "F").length;
+    if (g === "wd" && women !== 2) return { error: "Women's doubles needs two women" };
+    if (g === "md" && women !== 0) return { error: "Men's doubles needs two men" };
+    if ((g === "mx1" || g === "mx2") && women !== 1) return { error: `${LINEUP_LABEL[g]} needs one woman and one man` };
+    // In a mixed game the woman is listed first.
+    const ordered = g === "mx1" || g === "mx2" ? [...people].sort((x: MlpPlayer, y: MlpPlayer) => (x.gender === "F" ? -1 : 1) - (y.gender === "F" ? -1 : 1)) : people;
+    out[g] = ordered.map((p: MlpPlayer) => ({ email: p.email!.toLowerCase(), firstName: p.firstName, lastName: p.lastName }));
+  }
+  const mixed = [...out.mx1, ...out.mx2].map((p) => p.email);
+  if (new Set(mixed).size !== mixed.length) return { error: "A player can only be in one of the two mixed games" };
+  const doubles = [...out.wd, ...out.md].map((p) => p.email);
+  if (new Set(doubles).size !== doubles.length) return { error: "A player cannot be in both doubles games" };
+  return { lineup: out };
+}
+
+// The match, the team and what the caller may do with that team's lineup.
+async function loadLineupContext(req: Request, res: Response) {
+  const player = (req as any).player as Player;
+  const [tie] = await db.select().from(mlpTiesTable).where(eq(mlpTiesTable.id, param(req, "tieId"))).limit(1);
+  if (!tie) { res.status(404).json({ error: "Match not found" }); return null; }
+  const event = await loadEvent(tie.eventId, res);
+  if (!event) return null;
+  const teamId = String(req.body?.teamId ?? req.query.teamId ?? "");
+  if (teamId !== tie.teamAId && teamId !== tie.teamBId) { res.status(400).json({ error: "Choose one of the two teams of this match" }); return null; }
+  const [team] = await db.select().from(mlpTeamsTable).where(eq(mlpTeamsTable.id, teamId)).limit(1);
+  if (!team) { res.status(404).json({ error: "Team not found" }); return null; }
+  const admin = await isClubAdmin(player, event.clubId);
+  const captain = !!player.emailVerified && !!team.captainEmail && team.captainEmail === player.email.toLowerCase();
+  if (!admin && !captain) { res.status(403).json({ error: "Only the team's captain or a club admin can set this lineup" }); return null; }
+  const rows = await db.select().from(mlpLineupsTable).where(eq(mlpLineupsTable.tieId, tie.id));
+  const revealed = rows.some((r) => r.teamId === tie.teamAId) && rows.some((r) => r.teamId === tie.teamBId);
+  if (!admin) {
+    if (team.withdrawnAt) { res.status(409).json({ error: "This team has left the league." }); return null; }
+    if (tie.forfeitBy || tie.winnerId) { res.status(409).json({ error: "This match already has a result." }); return null; }
+    if (revealed) { res.status(409).json({ error: "Both lineups are in and locked. Ask a club admin to change yours." }); return null; }
+  }
+  return { tie, event, team, admin, rows, revealed, player };
+}
+
+router.put("/mlp-ties/:tieId/lineup", requireAuth, oneAtATime((req) => `mlptie:${req.params.tieId}`), async (req, res): Promise<void> => {
+  const ctx = await loadLineupContext(req, res);
+  if (!ctx) return;
+  const parsed = cleanLineup(req.body?.lineup, teamPlayers(ctx.team));
+  if ("error" in parsed) { res.status(400).json({ error: parsed.error }); return; }
+  const had = ctx.rows.some((r) => r.teamId === ctx.team.id);
+  await db.insert(mlpLineupsTable).values({ tieId: ctx.tie.id, teamId: ctx.team.id, lineup: parsed.lineup, submittedBy: ctx.player.email.toLowerCase() })
+    .onConflictDoUpdate({ target: [mlpLineupsTable.tieId, mlpLineupsTable.teamId], set: { lineup: parsed.lineup, submittedBy: ctx.player.email.toLowerCase(), updatedAt: new Date() } });
+  const otherId = ctx.team.id === ctx.tie.teamAId ? ctx.tie.teamBId : ctx.tie.teamAId;
+  const otherRow = ctx.rows.find((r) => r.teamId === otherId);
+  const nowRevealed = !!otherRow;
+  res.json({ success: true, revealed: nowRevealed });
+
+  // Emails: both lineups to both captains the moment the second one arrives; a nudge to the other captain after the first.
+  if (had) return;
+  (async () => {
+    const [other] = await db.select().from(mlpTeamsTable).where(eq(mlpTeamsTable.id, otherId)).limit(1);
+    if (!other) return;
+    const ref = { clubName: await clubNameOf(ctx.event.clubId), eventId: ctx.event.id, leagueName: ctx.event.name, label: ctx.tie.stage === "regular" ? `Week ${ctx.tie.round}` : "Championship day", date: ctx.tie.date };
+    const names = (l: MlpLineup) => Object.fromEntries(LINEUP_GAMES.map((g) => [g, l[g].map((p) => `${p.firstName} ${p.lastName}`.trim())])) as Record<(typeof LINEUP_GAMES)[number], string[]>;
+    if (nowRevealed) {
+      const mine = names(parsed.lineup), theirs = names(otherRow!.lineup);
+      const aIsMine = ctx.team.id === ctx.tie.teamAId;
+      const to = [ctx.team.captainEmail, other.captainEmail].filter((e): e is string => !!e);
+      const teamA = aIsMine ? ctx.team.name : other.name, teamB = aIsMine ? other.name : ctx.team.name;
+      await sendMlpLineupsRevealedEmail([...new Set(to)], { ...ref, teamA, teamB, lineupA: aIsMine ? mine : theirs, lineupB: aIsMine ? theirs : mine });
+    } else if (other.captainEmail && !other.withdrawnAt) {
+      await sendMlpLineupWaitingEmail(other.captainEmail, { ...ref, myTeam: other.name, otherTeam: ctx.team.name });
+    }
+  })().catch(() => {});
+});
+
+router.delete("/mlp-ties/:tieId/lineup", requireAuth, oneAtATime((req) => `mlptie:${req.params.tieId}`), async (req, res): Promise<void> => {
+  const ctx = await loadLineupContext(req, res);
+  if (!ctx) return;
+  await db.delete(mlpLineupsTable).where(and(eq(mlpLineupsTable.tieId, ctx.tie.id), eq(mlpLineupsTable.teamId, ctx.team.id)));
+  res.json({ success: true });
 });
 
 // A team did not show up: the other team wins without a score. Club admins only. `teamId: null` undoes it.
