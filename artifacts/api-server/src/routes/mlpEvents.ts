@@ -121,16 +121,17 @@ function rosterProblem(players: MlpPlayer[]): string | null {
 }
 
 // Regular-season table: teams still in the league first (ranked), withdrawn teams after them.
-function seasonStandings(teams: Team[], ties: Tie[]) {
+function seasonStandings(teams: Team[], ties: Tie[], gamePoints: number) {
   const gone = new Set(teams.filter((t) => t.withdrawnAt).map((t) => t.id));
-  const all = computeTeamStandings(teams.map((t) => t.id), ties.filter((t) => t.stage === "regular"))
+  const all = computeTeamStandings(teams.map((t) => t.id), ties.filter((t) => t.stage === "regular"), gamePoints)
     .map((s) => ({ ...s, withdrawn: gone.has(s.teamId) }));
   return [...all.filter((s) => !s.withdrawn), ...all.filter((s) => s.withdrawn)];
 }
-const rankedActive = (teams: Team[], ties: Tie[]) => seasonStandings(teams, ties).filter((s) => !s.withdrawn).map((s) => s.teamId);
+const rankedActive = (teams: Team[], ties: Tie[], gamePoints: number) => seasonStandings(teams, ties, gamePoints).filter((s) => !s.withdrawn).map((s) => s.teamId);
 
 async function rankedTeamIds(eventId: string, ties: Tie[]): Promise<string[]> {
-  return rankedActive(await eventTeams(eventId), ties);
+  const [event] = await db.select({ gamePoints: mlpEventsTable.gamePoints }).from(mlpEventsTable).where(eq(mlpEventsTable.id, eventId)).limit(1);
+  return rankedActive(await eventTeams(eventId), ties, event?.gamePoints ?? 0);
 }
 
 // Every undecided match of a withdrawn team becomes a forfeit. Returns true when something changed.
@@ -243,9 +244,9 @@ router.get("/mlp-events/:id", async (req, res): Promise<void> => {
     waitlist: waiting.map(teamView),
     myWaitlistTeamIds: waiting.filter(isMine).map((t) => t.id),
     ties: ties.map((t) => ({ ...t, result: tieResult(t.scores ?? {}) })),
-    standings: seasonStandings(teams, ties),
+    standings: seasonStandings(teams, ties, event.gamePoints),
     regularComplete: regular.length > 0 && regular.every((t) => t.winnerId),
-    placings: finalPlacings(rankedActive(teams, ties), ties.filter((t) => t.stage !== "regular")),
+    placings: finalPlacings(rankedActive(teams, ties, event.gamePoints), ties.filter((t) => t.stage !== "regular")),
   });
 });
 
@@ -577,7 +578,7 @@ router.post("/mlp-events/:id/playoffs", requireAuth, async (req, res): Promise<v
     res.status(400).json({ error: "Enter every round-robin result before setting up championship week" });
     return;
   }
-  const ranked = rankedActive(teams, ties);
+  const ranked = rankedActive(teams, ties, event.gamePoints);
   const lastDate = regular.map((t) => t.date).filter(Boolean).sort().pop();
   const date = isDate(req.body?.date) ? req.body.date : lastDate ? nextPlayDate(lastDate, event.skipDates ?? []) : null;
   const openers = championshipOpeners(ranked);

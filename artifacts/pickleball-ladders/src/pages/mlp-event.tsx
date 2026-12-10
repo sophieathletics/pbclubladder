@@ -346,7 +346,7 @@ function EventView({ data }: { data: View }) {
           </Card>
           <p className="text-xs text-muted-foreground mt-2">
             Ranked by matches won, then games won, then points won, over the regular season. Dreambreaker points are not counted.
-            {" "}A forfeit counts as a match won 4 games to 0, with no points.
+            {" "}A forfeit counts as a match won 4 games to 0 at the full score ({event.gamePoints}-0 each).
             {" "}On championship day every team plays for its final place.
           </p>
         </TabsContent>
@@ -477,12 +477,12 @@ function TieCard({ tie, label, nameOf, canScore, canManage, run, myTeams }: {
             )}
             {forfeit && (
               <p className="mt-3 pt-3 border-t text-sm text-muted-foreground">
-                {forfeit === tie.teamAId ? a : b} forfeited. {forfeit === tie.teamAId ? b : a} wins the match 4 games to 0.
+                {forfeit === tie.teamAId ? a : b} forfeited. {forfeit === tie.teamAId ? b : a} wins the match 4 games to 0, at the full score.
               </p>
             )}
             {forfeiting ? (
               <div className="mt-3 pt-3 border-t space-y-2">
-                <p className="text-sm">Which team forfeits? The other team wins 4 games to 0, with no points.</p>
+                <p className="text-sm">Which team forfeits? The other team wins 4 games to 0, at the full score for each game.</p>
                 <div className="flex gap-2 flex-wrap">
                   <Button size="sm" variant="outline" onClick={() => setForfeit(tie.teamAId)} data-testid={`btn-mlp-forfeit-a-${tie.id}`}>{a} forfeits</Button>
                   <Button size="sm" variant="outline" onClick={() => setForfeit(tie.teamBId)} data-testid={`btn-mlp-forfeit-b-${tie.id}`}>{b} forfeits</Button>
@@ -746,7 +746,7 @@ function TeamCard({ team, canManage, locked, hasPlayoffs, run, mine, isCaptain, 
                   <Confirm
                     trigger={<Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" data-testid={`btn-mlp-withdraw-${team.id}`}>Withdraw team</Button>}
                     title={`Withdraw ${team.name}?`}
-                    text="The team leaves the league. Its results so far stay in the standings. Every match it still had to play becomes a forfeit: the other team wins 4 games to 0. The team is left out of championship day."
+                    text="The team leaves the league. Its results so far stay in the standings. Every match it still had to play becomes a forfeit: the other team wins 4 games to 0, at the full score. The team is left out of championship day."
                     action="Withdraw team"
                     onConfirm={() => post("withdraw", "Team withdrawn")}
                   />
