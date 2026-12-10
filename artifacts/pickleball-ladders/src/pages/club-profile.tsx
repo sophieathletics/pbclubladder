@@ -198,9 +198,15 @@ export default function ClubProfile() {
                       )}
                     </div>
                   </div>
-                  <Button asChild variant="outline" size="sm" className="shrink-0" data-testid={`btn-event-mlp-${e.id}`}>
-                    <Link href={`/mlp/${e.id}`}>Schedule & scores <ArrowRight className="w-3.5 h-3.5 ml-1" /></Link>
-                  </Button>
+                  {e.signupOpen && e.weekCount === 0 && !(e.maxTeams && e.teamCount >= e.maxTeams) ? (
+                    <Button asChild size="sm" className="shrink-0" data-testid={`btn-event-mlp-${e.id}`}>
+                      <Link href={`/mlp/${e.id}`}>Sign up a team <ArrowRight className="w-3.5 h-3.5 ml-1" /></Link>
+                    </Button>
+                  ) : (
+                    <Button asChild variant="outline" size="sm" className="shrink-0" data-testid={`btn-event-mlp-${e.id}`}>
+                      <Link href={`/mlp/${e.id}`}>{e.weekCount > 0 ? "Schedule & scores" : "View"} <ArrowRight className="w-3.5 h-3.5 ml-1" /></Link>
+                    </Button>
+                  )}
                 </CardContent>
               </Card>
             ))}

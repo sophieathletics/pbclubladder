@@ -20,6 +20,7 @@ if (Number.isNaN(port) || port <= 0) {
 async function ensureSchema(): Promise<void> {
   try {
     await pool.query(`ALTER TABLE IF EXISTS mlp_events ADD COLUMN IF NOT EXISTS skip_dates jsonb NOT NULL DEFAULT '[]'::jsonb`);
+    await pool.query(`ALTER TABLE IF EXISTS mlp_events ADD COLUMN IF NOT EXISTS signup_open boolean NOT NULL DEFAULT false`);
   } catch (err) {
     logger.error({ err }, "Schema check failed");
   }

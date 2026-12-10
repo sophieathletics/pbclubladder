@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth-context";
+import { useGetCurrentPlayer } from "@workspace/api-client-react";
 import { apiFetch } from "@/lib/api-base";
 import { formatSessionDate } from "@/lib/session-ladder-labels";
 import { stageLabel, stageOrder, championshipPreview, ordinal } from "@/lib/mlp-labels";
@@ -85,6 +86,11 @@ function EventView({ data }: { data: View }) {
   const bronze = playoffs.find((t: any) => t.stage === "bronze");
   const loserOf = (t: any) => (t.winnerId === t.teamAId ? t.teamBId : t.teamAId);
   const myTeams: string[] = myTeamIds ?? [];
+  const { token } = useAuth();
+  const { data: me } = useGetCurrentPlayer({ query: { enabled: !!token } } as any);
+  const [signingUp, setSigningUp] = useState(false);
+  const spotsLeft: number | null = event.maxTeams != null ? Math.max(0, event.maxTeams - teams.length) : null;
+  const signupAvailable = event.signupOpen && event.isActive && ties.length === 0 && (spotsLeft == null || spotsLeft > 0);
   // Teams I play for (as captain or player); used for the banner and highlights.
   const memberTeams: string[] = Array.from(new Set([...(data.myMemberTeamIds ?? []), ...myTeams]));
   const myNext = ties.find((t: any) => !t.winnerId && (memberTeams.includes(t.teamAId) || memberTeams.includes(t.teamBId)));
@@ -97,6 +103,7 @@ function EventView({ data }: { data: View }) {
         <div className="flex flex-wrap gap-2 mt-2">
           <Badge>MLP league</Badge>
           <Badge variant="outline">Rally scoring to {event.gamePoints}</Badge>
+          {signupAvailable && <Badge variant="outline">Sign-up open</Badge>}
           <Badge variant="outline">{event.maxTeams ? `${teams.length} of ${event.maxTeams} teams` : `${teams.length} ${teams.length === 1 ? "team" : "teams"}`}</Badge>
           {event.regularWeeks && <Badge variant="outline">{event.regularWeeks} weeks + championship day</Badge>}
           {!event.isActive && <Badge variant="secondary">Hidden from players</Badge>}
@@ -140,6 +147,47 @@ function EventView({ data }: { data: View }) {
           )}
           {myTeams.length > 0 && <p className="text-sm opacity-90 mt-1">Enter the scores on your match below once you've played. One entry is enough for both teams.</p>}
         </div>
+      )}
+
+      {signupAvailable && myTeams.length === 0 && (
+        <Card className="mb-5 border-primary/40" data-testid="mlp-signup-card">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base">Sign up your team</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {!token ? (
+              <div className="space-y-3">
+                <p className="text-sm text-muted-foreground">
+                  {spotsLeft != null ? `${spotsLeft} of ${event.maxTeams} spots left. ` : ""}The captain signs up the whole team. Log in or create an account to start.
+                </p>
+                <div className="flex gap-2 flex-wrap">
+                  <Button asChild><Link href={`/login?redirect=${encodeURIComponent(`/mlp/${event.id}`)}`}>Log in to sign up</Link></Button>
+                  <Button asChild variant="outline"><Link href={`/register?redirect=${encodeURIComponent(`/mlp/${event.id}`)}`}>Create an account</Link></Button>
+                </div>
+              </div>
+            ) : !signingUp ? (
+              <div className="space-y-3">
+                <p className="text-sm text-muted-foreground">
+                  {spotsLeft != null ? `${spotsLeft} of ${event.maxTeams} spots left. ` : ""}As captain you sign up the whole team: a team name, and each player's name, gender and email.
+                </p>
+                <Button onClick={() => setSigningUp(true)} data-testid="btn-mlp-signup">Sign up a team</Button>
+              </div>
+            ) : (
+              <TeamForm
+                submitLabel="Sign up team" captainLocked onCancel={() => setSigningUp(false)}
+                team={{ name: "", players: [{ isCaptain: true, firstName: me?.firstName ?? "", lastName: me?.lastName ?? "", gender: (me as any)?.sex === "male" ? "M" : (me as any)?.sex === "female" ? "F" : "", email: me?.email ?? "" }] }}
+                onSubmit={async (values) => {
+                  const ok = await run(() => apiFetch(`/api/mlp-events/${event.id}/signup`, { method: "POST", body: JSON.stringify(values) }), "Your team is signed up!");
+                  if (ok) setSigningUp(false);
+                  return ok;
+                }}
+              />
+            )}
+          </CardContent>
+        </Card>
+      )}
+      {!canManage && event.signupOpen && ties.length === 0 && spotsLeft === 0 && myTeams.length === 0 && (
+        <p className="mb-5 text-sm text-muted-foreground">This league is full.</p>
       )}
 
       <Tabs defaultValue="schedule">
@@ -280,7 +328,7 @@ function EventView({ data }: { data: View }) {
         <TabsContent value="teams" className="space-y-3">
           {teams.length === 0 && !canManage && <Card><CardContent className="p-8 text-center text-muted-foreground">No teams yet.</CardContent></Card>}
           {teams.map((t: any) => (
-            <TeamCard key={t.id} team={t} canManage={canManage} locked={ties.length > 0} run={run} mine={memberTeams.includes(t.id)} />
+            <TeamCard key={t.id} team={t} canManage={canManage} locked={ties.length > 0} run={run} mine={memberTeams.includes(t.id)} isCaptain={myTeams.includes(t.id)} />
           ))}
           {canManage && ties.length === 0 && event.maxTeams != null && teams.length >= event.maxTeams && (
             <p className="text-sm text-muted-foreground">This league is full: {teams.length} of {event.maxTeams} teams. Raise the maximum in Settings to add more.</p>
@@ -453,8 +501,8 @@ const personEmpty = (p: Person) => !p.firstName.trim() && !p.lastName.trim() && 
 const personComplete = (p: Person, emailRequired: boolean) =>
   !!p.firstName.trim() && !!p.lastName.trim() && !!p.gender && (!emailRequired || !!p.email.trim());
 
-function PersonRow({ value, onChange, label, emailRequired, testId }: {
-  value: Person; onChange: (p: Person) => void; label: string; emailRequired: boolean; testId: string;
+function PersonRow({ value, onChange, label, emailRequired, testId, emailLocked }: {
+  value: Person; onChange: (p: Person) => void; label: string; emailRequired: boolean; testId: string; emailLocked?: boolean;
 }) {
   const set = (k: keyof Person) => (v: string) => onChange({ ...value, [k]: v });
   return (
@@ -468,14 +516,14 @@ function PersonRow({ value, onChange, label, emailRequired, testId }: {
           <SelectItem value="M">Man</SelectItem>
         </SelectContent>
       </Select>
-      <Input type="email" value={value.email} onChange={(e) => set("email")(e.target.value)}
+      <Input type="email" value={value.email} disabled={emailLocked} onChange={(e) => set("email")(e.target.value)}
         placeholder={emailRequired ? "Email" : "Email (optional)"} aria-label={`${label}, email`} />
     </div>
   );
 }
 
-function TeamForm({ team, submitLabel, onSubmit, onCancel }: {
-  team?: any; submitLabel: string; onCancel?: () => void;
+function TeamForm({ team, submitLabel, onSubmit, onCancel, captainLocked }: {
+  team?: any; submitLabel: string; onCancel?: () => void; captainLocked?: boolean;
   onSubmit: (v: { name: string; captain: Person; players: Person[] }) => Promise<boolean>;
 }) {
   const toPerson = (p: any): Person => ({ firstName: p.firstName ?? "", lastName: p.lastName ?? "", gender: p.gender ?? "", email: p.email ?? "" });
@@ -483,7 +531,7 @@ function TeamForm({ team, submitLabel, onSubmit, onCancel }: {
   const initial = () => ({
     name: team?.name ?? "",
     captain: existing.find((p) => p.isCaptain) ? toPerson(existing.find((p) => p.isCaptain)) : blankPerson(),
-    players: team ? existing.filter((p) => !p.isCaptain).map(toPerson) : [blankPerson(), blankPerson(), blankPerson()],
+    players: team?.id ? existing.filter((p) => !p.isCaptain).map(toPerson) : [blankPerson(), blankPerson(), blankPerson()],
   });
   const [f, setF] = useState(initial);
   const others = f.players.filter((p) => !personEmpty(p));
@@ -499,7 +547,7 @@ function TeamForm({ team, submitLabel, onSubmit, onCancel }: {
         e.preventDefault();
         if (problem) return;
         const ok = await onSubmit({ name: f.name, captain: f.captain, players: others });
-        if (ok && !team) setF(initial());
+        if (ok && !team?.id) setF(initial());
       }}
     >
       <div>
@@ -509,9 +557,11 @@ function TeamForm({ team, submitLabel, onSubmit, onCancel }: {
       <div>
         <Label className="text-xs">Captain</Label>
         <div className="mt-1">
-          <PersonRow value={f.captain} onChange={(captain) => setF({ ...f, captain })} label="Captain" emailRequired testId="mlp-captain-row" />
+          <PersonRow value={f.captain} onChange={(captain) => setF({ ...f, captain })} label="Captain" emailRequired emailLocked={captainLocked} testId="mlp-captain-row" />
         </div>
-        <p className="text-xs text-muted-foreground mt-1">The captain enters the scores, logged in with this email.</p>
+        <p className="text-xs text-muted-foreground mt-1">
+          {captainLocked ? "You are the captain: you enter the scores, logged in with this account." : "The captain enters the scores, logged in with this email."}
+        </p>
       </div>
       <div>
         <Label className="text-xs">Other players</Label>
@@ -546,8 +596,8 @@ function TeamForm({ team, submitLabel, onSubmit, onCancel }: {
   );
 }
 
-function TeamCard({ team, canManage, locked, run, mine }: {
-  team: any; canManage: boolean; locked: boolean; mine: boolean;
+function TeamCard({ team, canManage, locked, run, mine, isCaptain }: {
+  team: any; canManage: boolean; locked: boolean; mine: boolean; isCaptain?: boolean;
   run: (fn: () => Promise<unknown>, success?: string) => Promise<boolean>;
 }) {
   const [editing, setEditing] = useState(false);
@@ -555,7 +605,7 @@ function TeamCard({ team, canManage, locked, run, mine }: {
     <Card className={mine ? "border-primary/40" : ""}>
       <CardContent className="p-4">
         {editing ? (
-          <TeamForm team={team} submitLabel="Save" onCancel={() => setEditing(false)}
+          <TeamForm team={team} submitLabel="Save" captainLocked={!canManage} onCancel={() => setEditing(false)}
             onSubmit={async (values) => {
               const ok = await run(() => apiFetch(`/api/mlp-teams/${team.id}`, { method: "PATCH", body: JSON.stringify(values) }), "Team saved");
               if (ok) setEditing(false);
@@ -577,12 +627,12 @@ function TeamCard({ team, canManage, locked, run, mine }: {
               </ul>
               {canManage && !team.captainEmail && <p className="text-xs text-amber-700 mt-1">Add the captain's details so they can enter scores.</p>}
             </div>
-            {canManage && (
+            {(canManage || (isCaptain && !locked)) && (
               <div className="flex gap-1 shrink-0">
                 <Button size="icon" variant="ghost" aria-label={`Edit ${team.name}`} onClick={() => setEditing(true)}><Pencil className="w-4 h-4" /></Button>
                 {!locked && (
                   <Button size="icon" variant="ghost" className="text-destructive hover:text-destructive" aria-label={`Remove ${team.name}`}
-                    onClick={() => { if (window.confirm(`Remove ${team.name}?`)) run(() => apiFetch(`/api/mlp-teams/${team.id}`, { method: "DELETE" }), "Team removed"); }}>
+                    onClick={() => { if (window.confirm(canManage ? `Remove ${team.name}?` : `Withdraw ${team.name} from this league?`)) run(() => apiFetch(`/api/mlp-teams/${team.id}`, { method: "DELETE" }), "Team removed"); }}>
                     <Trash2 className="w-4 h-4" />
                   </Button>
                 )}
@@ -691,6 +741,21 @@ function SettingsPanel({ event, club, hasSchedule, hasPlayoffs, run }: {
             </div>
             <Button size="sm" variant="outline" onClick={() => patch({ isActive: !event.isActive }, event.isActive ? "League hidden" : "League visible")}>
               {event.isActive ? "Hide" : "Show"}
+            </Button>
+          </div>
+          <div className="flex items-center justify-between gap-3 flex-wrap border-t pt-3">
+            <div>
+              <p className="font-medium text-sm">{event.signupOpen ? "Team sign-up is open" : "Team sign-up is closed"}</p>
+              <p className="text-xs text-muted-foreground">
+                {hasSchedule
+                  ? "The schedule is made, so no team can sign up any more."
+                  : event.signupOpen
+                    ? "Captains can sign up their team on the league page until it is full. You can still add teams yourself."
+                    : "Only club admins add teams. Open it to let captains sign up their team on the league page."}
+              </p>
+            </div>
+            <Button size="sm" variant="outline" onClick={() => patch({ signupOpen: !event.signupOpen }, event.signupOpen ? "Sign-up closed" : "Sign-up open")} data-testid="btn-mlp-toggle-signup">
+              {event.signupOpen ? "Close sign-up" : "Open sign-up"}
             </Button>
           </div>
           {hasPlayoffs && (

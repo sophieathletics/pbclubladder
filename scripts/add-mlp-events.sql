@@ -43,3 +43,6 @@ ALTER TABLE mlp_events ADD COLUMN IF NOT EXISTS max_teams integer;
 
 -- No-play dates (the server also adds this column by itself when it starts).
 ALTER TABLE mlp_events ADD COLUMN IF NOT EXISTS skip_dates jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+-- Team sign-up on the site (the server also adds this column by itself when it starts).
+ALTER TABLE mlp_events ADD COLUMN IF NOT EXISTS signup_open boolean NOT NULL DEFAULT false;

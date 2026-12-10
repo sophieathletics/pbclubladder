@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
-import { db, laddersTable, seasonsTable, teamsTable, challengesTable, inactivityDropsTable, teamInvitationsTable, clubsTable } from "@workspace/db";
-import { eq, and, asc, sql, inArray } from "drizzle-orm";
+import { db, laddersTable, seasonsTable, teamsTable, challengesTable, inactivityDropsTable, teamInvitationsTable, clubsTable, playersTable, ladderStandingsTable } from "@workspace/db";
+import { eq, and, or, asc, sql, inArray, isNull } from "drizzle-orm";
+import { validateLadderGenderRule } from "./invitations";
 import { requireAuth, isClubAdmin } from "../lib/auth";
 
 const router: IRouter = Router();
@@ -218,6 +219,58 @@ router.delete("/ladders/:id", requireAuth, async (req, res): Promise<void> => {
   // Cascade handles seasons → teams, standings
   await db.delete(laddersTable).where(eq(laddersTable.id, id));
   res.json({ success: true });
+});
+
+// ── Club admin: add a team directly (both players must already have an account) ──
+
+router.post("/ladders/:id/teams", requireAuth, async (req, res): Promise<void> => {
+  const ladderId = String(req.params.id);
+  const [ladder] = await db.select().from(laddersTable).where(eq(laddersTable.id, ladderId)).limit(1);
+  if (!ladder) { res.status(404).json({ error: "Ladder not found" }); return; }
+  if (!ladder.clubId || !(await isClubAdmin((req as any).player, ladder.clubId))) {
+    res.status(403).json({ error: "Not an admin of this club" });
+    return;
+  }
+  const [season] = await db.select().from(seasonsTable)
+    .where(and(eq(seasonsTable.ladderId, ladder.id), eq(seasonsTable.isActive, true))).limit(1);
+  if (!season) { res.status(400).json({ error: "This ladder has no active dates yet. Set its dates first." }); return; }
+
+  const teamName = typeof req.body.teamName === "string" ? req.body.teamName.trim() : "";
+  const emails = [req.body.player1Email, req.body.player2Email].map((e) => (typeof e === "string" ? e.trim().toLowerCase() : ""));
+  if (!teamName) { res.status(400).json({ error: "Team name is required" }); return; }
+  if (!emails[0] || !emails[1]) { res.status(400).json({ error: "Enter the email of both players" }); return; }
+  if (emails[0] === emails[1]) { res.status(400).json({ error: "The two players must be different people" }); return; }
+
+  const players = [];
+  for (const email of emails) {
+    const [p] = await db.select().from(playersTable).where(sql`lower(${playersTable.email}) = ${email}`).limit(1);
+    if (!p) { res.status(404).json({ error: `No account uses ${email} yet. Ask them to register on the site first.` }); return; }
+    const [taken] = await db.select({ id: teamsTable.id }).from(teamsTable).where(and(
+      eq(teamsTable.seasonId, season.id), isNull(teamsTable.withdrawnAt),
+      or(eq(teamsTable.player1Id, p.id), eq(teamsTable.player2Id, p.id)),
+    )).limit(1);
+    if (taken) { res.status(409).json({ error: `${p.fullName} is already on a team in this ladder.` }); return; }
+    players.push(p);
+  }
+  const violation = validateLadderGenderRule(ladder.category, players[0].sex, players[1].sex);
+  if (violation) { res.status(400).json({ error: violation.replace(" — ", ": ") }); return; }
+
+  try {
+    const team = await db.transaction(async (tx) => {
+      // Entry fees for teams the club adds itself are handled by the club, outside the site.
+      const [created] = await tx.insert(teamsTable).values({
+        seasonId: season.id, player1Id: players[0].id, player2Id: players[1].id,
+        teamName, status: "active", paymentStatus: "not_required",
+      }).returning();
+      const [last] = await tx.select({ max: sql<number>`coalesce(max(${ladderStandingsTable.position}), 0)::int` })
+        .from(ladderStandingsTable).where(eq(ladderStandingsTable.seasonId, season.id));
+      await tx.insert(ladderStandingsTable).values({ seasonId: season.id, teamId: created.id, position: (last?.max ?? 0) + 1, wins: 0, losses: 0 });
+      return created;
+    });
+    res.status(201).json(team);
+  } catch {
+    res.status(409).json({ error: "Could not add the team. One of the players may have been on this ladder before; ask them to sign up themselves." });
+  }
 });
 
 export default router;

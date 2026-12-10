@@ -8,7 +8,7 @@ import { notifyPlayers } from "../lib/notifications";
 
 const router: IRouter = Router();
 
-function validateLadderGenderRule(category: string, sex1: string | null | undefined, sex2: string | null | undefined): string | null {
+export function validateLadderGenderRule(category: string, sex1: string | null | undefined, sex2: string | null | undefined): string | null {
   if (category === "men") {
     if (sex1 !== "male" || sex2 !== "male") return "This is a men's ladder — both players must be male.";
   } else if (category === "women") {

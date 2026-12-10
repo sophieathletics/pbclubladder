@@ -37,6 +37,46 @@ async function manageFetch(slug: string, init?: RequestInit) {
   return data;
 }
 
+function AddLadderTeamForm({ ladderId, slug }: { ladderId: string; slug: string }) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const blank = { teamName: "", player1Email: "", player2Email: "" };
+  const [f, setF] = useState(blank);
+  const add = useMutation({
+    mutationFn: () => apiFetch(`/api/ladders/${ladderId}/teams`, { method: "POST", body: JSON.stringify(f) }),
+    onSuccess: () => {
+      toast({ title: "Team added" });
+      setF(blank); setOpen(false);
+      qc.invalidateQueries({ queryKey: ["club-manage", slug] });
+    },
+    onError: (err: any) => toast({ title: "Couldn't add the team", description: err.message, variant: "destructive" }),
+  });
+  if (!open) {
+    return (
+      <div className="p-3 border-t">
+        <Button size="sm" variant="outline" onClick={() => setOpen(true)} data-testid={`btn-add-ladder-team-${ladderId}`}>Add a team</Button>
+      </div>
+    );
+  }
+  return (
+    <form className="p-3 border-t space-y-2" onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
+      <Input value={f.teamName} onChange={(e) => setF({ ...f, teamName: e.target.value })} placeholder="Team name" aria-label="Team name" />
+      <div className="grid sm:grid-cols-2 gap-2">
+        <Input type="email" value={f.player1Email} onChange={(e) => setF({ ...f, player1Email: e.target.value })} placeholder="Player 1 email" aria-label="Player 1 email" />
+        <Input type="email" value={f.player2Email} onChange={(e) => setF({ ...f, player2Email: e.target.value })} placeholder="Player 2 email" aria-label="Player 2 email" />
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Both players need an account on the site with these emails. The team joins at the bottom of the ladder, with no entry fee charged on the site.
+      </p>
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={add.isPending || !f.teamName.trim() || !f.player1Email.trim() || !f.player2Email.trim()}>Add team</Button>
+        <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
+
 function MembersPanel({ slug, members }: { slug: string; members: any[] }) {
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -243,6 +283,7 @@ function ClubManageContent() {
                         ))}
                       </div>
                     )}
+                    {l.activeSeason && <AddLadderTeamForm ladderId={l.id} slug={club.slug} />}
                   </CardContent>
                 </Card>
               );

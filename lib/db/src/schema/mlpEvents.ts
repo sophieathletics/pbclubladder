@@ -15,6 +15,7 @@ export const mlpEventsTable = pgTable("mlp_events", {
   firstDate: date("first_date"),
   regularWeeks: integer("regular_weeks"), // round-robin weeks before the championship week; null = each pair meets once
   maxTeams: integer("max_teams"), // null = no cap
+  signupOpen: boolean("signup_open").notNull().default(false), // captains can register their own team on the site
   skipDates: jsonb("skip_dates").$type<string[]>().notNull().default([]), // no-play dates; later weeks move back
   isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

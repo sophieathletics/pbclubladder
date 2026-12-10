@@ -224,6 +224,7 @@ router.post("/mlp-events", requireAuth, async (req, res): Promise<void> => {
   if (!skipDates) { res.status(400).json({ error: "One of the no-play dates is not valid" }); return; }
   const [event] = await db.insert(mlpEventsTable).values({
     clubId, name, gamePoints, firstDate: req.body.firstDate || null, regularWeeks, maxTeams, skipDates,
+    signupOpen: !!req.body.signupOpen,
     description: clean(req.body.description), location: clean(req.body.location), startTime: clean(req.body.startTime),
   }).returning();
   res.status(201).json(event);
@@ -242,6 +243,7 @@ router.patch("/mlp-events/:id", requireAuth, async (req, res): Promise<void> => 
   if (b.location !== undefined) updates.location = clean(b.location);
   if (b.startTime !== undefined) updates.startTime = clean(b.startTime);
   if (b.isActive !== undefined) updates.isActive = !!b.isActive;
+  if (b.signupOpen !== undefined) updates.signupOpen = !!b.signupOpen;
   if (b.gamePoints !== undefined) {
     if (!GAME_POINTS.includes(Number(b.gamePoints))) { res.status(400).json({ error: "Games are played to 15 or 21" }); return; }
     updates.gamePoints = Number(b.gamePoints);
@@ -300,42 +302,84 @@ router.delete("/mlp-events/:id", requireAuth, async (req, res): Promise<void> =>
 
 // ── Club admin: teams ─────────────────────────────────────────────────────────
 
+const hasSchedule = async (eventId: string) =>
+  (await db.select({ id: mlpTiesTable.id }).from(mlpTiesTable).where(eq(mlpTiesTable.eventId, eventId)).limit(1)).length > 0;
+
+// Returns an error message when no team can be added, otherwise null.
+async function cannotAddTeam(event: Event, forAdmin: boolean): Promise<string | null> {
+  if (await hasSchedule(event.id)) {
+    return forAdmin ? "The schedule is already made. Reset it in Settings to add a team." : "Sign-up is closed: the schedule is already made.";
+  }
+  if (event.maxTeams != null) {
+    const [c] = await db.select({ count: sql<number>`count(*)::int` }).from(mlpTeamsTable).where(eq(mlpTeamsTable.eventId, event.id));
+    if ((c?.count ?? 0) >= event.maxTeams) return `This league is full (${event.maxTeams} teams).`;
+  }
+  return null;
+}
+
 router.post("/mlp-events/:id/teams", requireAuth, async (req, res): Promise<void> => {
   const event = await loadManagedEvent(req, res, param(req, "id"));
   if (!event) return;
-  const [anyTie] = await db.select({ id: mlpTiesTable.id }).from(mlpTiesTable).where(eq(mlpTiesTable.eventId, event.id)).limit(1);
-  if (anyTie) { res.status(409).json({ error: "The schedule is already made. Reset it in Settings to add a team." }); return; }
-  if (event.maxTeams != null) {
-    const [c] = await db.select({ count: sql<number>`count(*)::int` }).from(mlpTeamsTable).where(eq(mlpTeamsTable.eventId, event.id));
-    if ((c?.count ?? 0) >= event.maxTeams) { res.status(409).json({ error: `This league is full (${event.maxTeams} teams).` }); return; }
-  }
+  const blocked = await cannotAddTeam(event, true);
+  if (blocked) { res.status(409).json({ error: blocked }); return; }
   const parsed = teamInput(req.body);
   if ("error" in parsed) { res.status(400).json({ error: parsed.error }); return; }
   const [team] = await db.insert(mlpTeamsTable).values({ eventId: event.id, ...parsed.values }).returning();
   res.status(201).json(team);
 });
 
-async function loadManagedTeam(req: Request, res: Response) {
+// A captain registers their own team. The captain is always the logged-in account.
+router.post("/mlp-events/:id/signup", requireAuth, async (req, res): Promise<void> => {
+  const player = (req as any).player as Player;
+  const event = await loadEvent(param(req, "id"), res);
+  if (!event) return;
+  const [club] = await db.select({ status: clubsTable.status }).from(clubsTable).where(eq(clubsTable.id, event.clubId)).limit(1);
+  if (!event.isActive || club?.status !== "approved") { res.status(404).json({ error: "Event not found" }); return; }
+  if (!event.signupOpen) { res.status(403).json({ error: "Sign-up is not open for this league." }); return; }
+  if (!player.emailVerified) { res.status(403).json({ error: "Please verify your email first (see the banner at the top of the page)." }); return; }
+  const blocked = await cannotAddTeam(event, false);
+  if (blocked) { res.status(409).json({ error: blocked }); return; }
+
+  const email = player.email.toLowerCase();
+  const parsed = teamInput({ ...req.body, captain: { ...req.body.captain, email } });
+  if ("error" in parsed) { res.status(400).json({ error: parsed.error }); return; }
+  const teams = await eventTeams(event.id);
+  if (teams.some((t) => t.captainEmail === email)) { res.status(409).json({ error: "You have already signed up a team in this league." }); return; }
+  if (teams.some((t) => t.name.toLowerCase() === parsed.values.name.toLowerCase())) { res.status(409).json({ error: "That team name is already taken in this league." }); return; }
+  const [team] = await db.insert(mlpTeamsTable).values({ eventId: event.id, ...parsed.values }).returning();
+  res.status(201).json(team);
+});
+
+// The team plus what the caller may do with it: a club admin always, the team's captain until the schedule is made.
+async function loadEditableTeam(req: Request, res: Response) {
+  const player = (req as any).player as Player;
   const [team] = await db.select().from(mlpTeamsTable).where(eq(mlpTeamsTable.id, param(req, "teamId"))).limit(1);
   if (!team) { res.status(404).json({ error: "Team not found" }); return null; }
-  const event = await loadManagedEvent(req, res, team.eventId);
-  return event ? { team, event } : null;
+  const event = await loadEvent(team.eventId, res);
+  if (!event) return null;
+  const admin = await isClubAdmin(player, event.clubId);
+  const captain = !!team.captainEmail && team.captainEmail === player.email.toLowerCase();
+  if (!admin && !captain) { res.status(403).json({ error: "Only the captain or a club admin can change this team" }); return null; }
+  const scheduled = await hasSchedule(event.id);
+  if (!admin && scheduled) { res.status(409).json({ error: "The schedule is made. Ask a club admin to change your team." }); return null; }
+  return { team, event, admin, scheduled };
 }
 
 router.patch("/mlp-teams/:teamId", requireAuth, async (req, res): Promise<void> => {
-  const ctx = await loadManagedTeam(req, res);
+  const ctx = await loadEditableTeam(req, res);
   if (!ctx) return;
-  const parsed = teamInput(req.body);
+  // A captain cannot hand the team to another email; only an admin can change the captain.
+  const body = ctx.admin ? req.body : { ...req.body, captain: { ...req.body.captain, email: ctx.team.captainEmail } };
+  const parsed = teamInput(body);
   if ("error" in parsed) { res.status(400).json({ error: parsed.error }); return; }
   const [team] = await db.update(mlpTeamsTable).set(parsed.values).where(eq(mlpTeamsTable.id, ctx.team.id)).returning();
   res.json(team);
 });
 
 router.delete("/mlp-teams/:teamId", requireAuth, async (req, res): Promise<void> => {
-  const ctx = await loadManagedTeam(req, res);
+  const ctx = await loadEditableTeam(req, res);
   if (!ctx) return;
-  const [anyTie] = await db.select({ id: mlpTiesTable.id }).from(mlpTiesTable).where(eq(mlpTiesTable.eventId, ctx.event.id)).limit(1);
-  if (anyTie) { res.status(409).json({ error: "The schedule is already made. Reset it in Settings to remove a team." }); return; }
+  if (ctx.scheduled) { res.status(409).json({ error: "The schedule is already made. Reset it in Settings to remove a team." }); return; }
   await db.delete(mlpTeamsTable).where(eq(mlpTeamsTable.id, ctx.team.id));
   res.json({ success: true });
 });

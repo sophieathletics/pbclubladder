@@ -14,7 +14,7 @@ import { formatSessionDate } from "@/lib/session-ladder-labels";
 import { seasonDates } from "@/lib/mlp-labels";
 import { SkipDatesInput } from "@/components/skip-dates-input";
 
-const emptyForm = { name: "", gamePoints: "15", firstDate: "", startTime: "", location: "", regularWeeks: "7", maxTeams: "8" };
+const emptyForm = { name: "", gamePoints: "15", firstDate: "", startTime: "", location: "", regularWeeks: "7", maxTeams: "8", signup: "admin" };
 
 export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlug: string }) {
   const { toast } = useToast();
@@ -31,7 +31,7 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
   const create = useMutation({
     mutationFn: () => apiFetch("/api/mlp-events", {
       method: "POST",
-      body: JSON.stringify({ clubId, ...form, gamePoints: Number(form.gamePoints), skipDates }),
+      body: JSON.stringify({ clubId, ...form, gamePoints: Number(form.gamePoints), skipDates, signupOpen: form.signup === "open" }),
     }),
     onSuccess: () => {
       toast({ title: "League created", description: "Open it to add the teams." });
@@ -57,6 +57,7 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
                     <p className="font-medium text-sm">{e.name}</p>
                     <Badge variant="outline" className="text-xs">Games to {e.gamePoints}</Badge>
                     {!e.isActive && <Badge variant="secondary" className="text-xs">Hidden</Badge>}
+                    {e.signupOpen && e.weekCount === 0 && <Badge variant="outline" className="text-xs">Sign-up open</Badge>}
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
                     {e.maxTeams ? `${e.teamCount} of ${e.maxTeams} teams` : `${e.teamCount} ${e.teamCount === 1 ? "team" : "teams"}`}
@@ -115,6 +116,17 @@ export function MlpEventsManager({ clubId, clubSlug }: { clubId: string; clubSlu
               <Label className="text-xs">Location (optional)</Label>
               <Input className="mt-1" value={form.location} onChange={(e) => set("location")(e.target.value)} placeholder="e.g. Courts 1 to 4" />
             </div>
+          </div>
+          <div>
+            <Label className="text-xs">Team sign-up</Label>
+            <Select value={form.signup} onValueChange={set("signup")}>
+              <SelectTrigger className="mt-1" data-testid="select-mlp-signup"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="admin">Only club admins add teams</SelectItem>
+                <SelectItem value="open">Captains can sign up their team on the site</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground mt-1">Club admins can always add teams. You can open or close sign-up later in the league's Settings. No payment is taken on the site.</p>
           </div>
           <SkipDatesInput value={skipDates} onChange={setSkipDates} />
           {form.firstDate && Number(form.regularWeeks) > 0 && (() => {
