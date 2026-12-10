@@ -200,7 +200,7 @@ function EventView({ data }: { data: View }) {
           onClick={() => {
             // Back to wherever you came from; opened directly (a shared link), go to the club instead.
             if (window.history.length > 1) window.history.back();
-            else goTo(club ? (canManage ? `/clubs/${club.slug}/manage` : `/clubs/${club.slug}`) : "/clubs");
+            else goTo(club ? (canManage ? `/clubs/${club.slug}/manage?tab=mlp` : `/clubs/${club.slug}`) : "/clubs");
           }}>
           <ArrowLeft className="w-4 h-4" /> Back
         </button>
@@ -1072,7 +1072,7 @@ function SettingsPanel({ event, club, hasSchedule, hasPlayoffs, run }: {
             </div>
             <Confirm title="Delete this league?" text="The league, its teams, matches and scores will be deleted. This cannot be undone." action="Delete league"
               onConfirm={async () => {
-                if (await run(() => apiFetch(`/api/mlp-events/${event.id}`, { method: "DELETE" }), "League deleted")) setLocation(club ? `/clubs/${club.slug}/manage` : "/clubs");
+                if (await run(() => apiFetch(`/api/mlp-events/${event.id}`, { method: "DELETE" }), "League deleted")) setLocation(club ? `/clubs/${club.slug}/manage?tab=mlp` : "/clubs");
               }}
               trigger={<Button size="sm" variant="destructive">Delete</Button>} />
           </div>

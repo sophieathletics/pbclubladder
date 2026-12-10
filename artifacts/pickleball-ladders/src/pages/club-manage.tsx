@@ -174,6 +174,7 @@ function MembersPanel({ slug, members }: { slug: string; members: any[] }) {
 }
 
 function ClubManageContent() {
+  const [tabState, setTab] = useState(() => new URLSearchParams(window.location.search).get("tab") ?? "ladders");
   const { slug } = useParams<{ slug: string }>();
   const { data: me } = useGetCurrentPlayer();
   // LaddersManager invalidates every query after a change, which refreshes this one too.
@@ -206,6 +207,15 @@ function ClubManageContent() {
   }
 
   const { club, ladders, members, teams } = data;
+  // The open tab lives in the address (?tab=mlp), so Back from a league or ladder returns to the same tab.
+  const TABS = ["ladders", "weekly", "mlp", "teams", "members", "details"];
+  const changeTab = (v: string) => {
+    setTab(v);
+    const url = new URL(window.location.href);
+    if (v === "ladders") url.searchParams.delete("tab"); else url.searchParams.set("tab", v);
+    window.history.replaceState(window.history.state, "", url.pathname + url.search);
+  };
+  const tab = TABS.includes(tabState) ? tabState : "ladders";
 
   return (
     <MainLayout>
@@ -230,7 +240,7 @@ function ClubManageContent() {
           )}
         </div>
 
-        <Tabs defaultValue="ladders">
+        <Tabs value={tab} onValueChange={changeTab}>
           <TabsList className="mb-6 flex-wrap h-auto">
             <TabsTrigger value="ladders">Challenge ladders ({ladders.length})</TabsTrigger>
             <TabsTrigger value="weekly">Weekly ladders</TabsTrigger>

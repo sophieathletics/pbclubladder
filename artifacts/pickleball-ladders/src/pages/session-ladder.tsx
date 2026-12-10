@@ -17,7 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth-context";
 import { apiFetch } from "@/lib/api-base";
 import { PARTNER_LABEL, COURT_LABEL, formatSessionDate } from "@/lib/session-ladder-labels";
-import { CalendarDays, MapPin, Clock, Check, ChevronUp, ChevronDown, Trash2 } from "lucide-react";
+import { ArrowLeft, CalendarDays, MapPin, Clock, Check, ChevronUp, ChevronDown, Trash2 } from "lucide-react";
 
 type View = any;
 
@@ -71,6 +71,7 @@ function LadderView({ data }: { data: View }) {
   const { token } = useAuth();
   const { run } = useLadderActions(ladder.id);
   const [partnerName, setPartnerName] = useState("");
+  const [, goBackTo] = useLocation();
   const fixed = ladder.partnerMode === "fixed";
   const unitWord = fixed ? "pairs" : "players";
   const nameOf = useMemo(() => new Map<string, string>(entries.map((e: any) => [e.id, e.name])), [entries]);
@@ -82,7 +83,15 @@ function LadderView({ data }: { data: View }) {
   return (
     <div className="max-w-3xl mx-auto py-6 px-4">
       <div className="mb-5">
-        {club && <Link href={`/clubs/${club.slug}`} className="text-xs text-muted-foreground hover:text-primary">{club.name}</Link>}
+        <button type="button" data-testid="btn-weekly-back"
+          className="flex items-center gap-1 text-sm text-muted-foreground hover:text-primary mb-2 -ml-1"
+          onClick={() => {
+            if (window.history.length > 1) window.history.back();
+            else goBackTo(club ? (canManage ? `/clubs/${club.slug}/manage?tab=weekly` : `/clubs/${club.slug}`) : "/clubs");
+          }}>
+          <ArrowLeft className="w-4 h-4" /> Back
+        </button>
+        {club && <Link href={`/clubs/${club.slug}`} className="text-xs text-muted-foreground hover:text-primary block">{club.name}</Link>}
         <h1 className="text-2xl sm:text-3xl font-black">{ladder.name}</h1>
         <div className="flex flex-wrap gap-2 mt-2">
           <Badge variant="outline">{PARTNER_LABEL[ladder.partnerMode]}</Badge>
@@ -605,7 +614,7 @@ function SettingsAdmin({ data }: { data: View }) {
     try {
       await apiFetch(`/api/session-ladders/${ladder.id}`, { method: "DELETE" });
       toast({ title: "Ladder deleted" });
-      setLocation(club ? `/clubs/${club.slug}/manage` : "/clubs");
+      setLocation(club ? `/clubs/${club.slug}/manage?tab=weekly` : "/clubs");
     } catch (err: any) {
       toast({ title: "Error", description: err.message, variant: "destructive" });
     }
