@@ -10,7 +10,7 @@ import {
   sendMlpFreeAgentAdminEmail, sendMlpTeamInviteEmail, sendMlpInviteAnswerEmail, sendMlpPlacedEmail, sendMlpTeammateEmails, sendMlpScoreEnteredEmail, sendMlpTeamRemovedEmail, sendMlpScheduleEmail,
 } from "../lib/email";
 import { oneAtATime } from "../lib/lock";
-import { requireAuth, isClubAdmin, parseToken } from "../lib/auth";
+import { requireAuth, isClubAdmin, playerFromToken } from "../lib/auth";
 import {
   tieResult, cleanScores, seasonSchedule, computeTeamStandings, type Scores,
   scheduleDates, nextPlayDate, championshipOpeners, championshipFollowUps, finalPlacings,
@@ -37,11 +37,7 @@ function optionalInt(v: unknown, min: number, max: number): number | null | unde
 
 async function optionalPlayer(req: Request): Promise<Player | null> {
   const header = req.headers.authorization;
-  const token = header?.startsWith("Bearer ") ? header.slice(7) : null;
-  const parsed = token ? parseToken(token) : null;
-  if (!parsed) return null;
-  const [player] = await db.select().from(playersTable).where(eq(playersTable.id, parsed.playerId));
-  return player && player.isActive ? player : null;
+  return playerFromToken(header?.startsWith("Bearer ") ? header.slice(7) : undefined);
 }
 
 async function loadEvent(id: string, res: Response): Promise<Event | null> {
@@ -137,7 +133,9 @@ function seasonStandings(teams: Team[], ties: Tie[], gamePoints: number) {
 const rankedActive = (teams: Team[], ties: Tie[], gamePoints: number) => seasonStandings(teams, ties, gamePoints).filter((s) => !s.withdrawn).map((s) => s.teamId);
 
 async function rankedTeamIds(eventId: string, ties: Tie[]): Promise<string[]> {
-  const [event] = await db.select({ gamePoints: mlpEventsTable.gamePoints }).from(mlpEventsTable).where(eq(mlpEventsTable.id, eventId)).limit(1);
+  const [event] = await db.select({ gamePoints: mlpEventsTable.gamePoints, playoffSeeds: mlpEventsTable.playoffSeeds }).from(mlpEventsTable).where(eq(mlpEventsTable.id, eventId)).limit(1);
+  // The order the bracket was drawn from. A team that withdraws afterwards keeps its seed and forfeits.
+  if (Array.isArray(event?.playoffSeeds) && event.playoffSeeds.length > 0) return event.playoffSeeds;
   return rankedActive(await eventTeams(eventId), ties, event?.gamePoints ?? 0);
 }
 
@@ -342,7 +340,7 @@ router.get("/mlp-events/:id", async (req, res): Promise<void> => {
     ties: ties.map((t) => ({ ...t, result: tieResult(t.scores ?? {}) })),
     standings: seasonStandings(teams, ties, event.gamePoints),
     regularComplete: regular.length > 0 && regular.every((t) => t.winnerId),
-    placings: finalPlacings(rankedActive(teams, ties, event.gamePoints), ties.filter((t) => t.stage !== "regular")),
+    placings: finalPlacings(Array.isArray(event.playoffSeeds) && event.playoffSeeds.length > 0 ? event.playoffSeeds : rankedActive(teams, ties, event.gamePoints), ties.filter((t) => t.stage !== "regular")),
   });
 });
 
@@ -528,15 +526,29 @@ router.patch("/mlp-events/:id", requireAuth, async (req, res): Promise<void> => 
 
   // A change of no-play dates moves every week of an existing schedule, championship day included.
   if (redate && updated.firstDate) {
+    // Only weeks still on their automatic date move. A week (or championship day) that was
+    // moved by hand, and any week that already has a result, stays where it is.
     const ties = await eventTies(event.id);
-    const weeks = Math.max(0, ...ties.filter((t) => t.stage === "regular").map((t) => t.round));
-    const dates = scheduleDates(updated.firstDate, weeks, updated.skipDates);
+    const regular = ties.filter((t) => t.stage === "regular");
+    const weeks = Math.max(0, ...regular.map((t) => t.round));
+    const before = event.firstDate ? scheduleDates(event.firstDate, weeks, event.skipDates ?? []) : [];
+    const dates = scheduleDates(updated.firstDate, weeks, updated.skipDates ?? []);
+    const now: (string | null)[] = [];
     for (let i = 0; i < weeks; i++) {
-      await db.update(mlpTiesTable).set({ date: dates[i] })
-        .where(and(eq(mlpTiesTable.eventId, event.id), eq(mlpTiesTable.stage, "regular"), eq(mlpTiesTable.round, i + 1)));
+      const week = regular.filter((t) => t.round === i + 1);
+      const current = week[0]?.date ?? null;
+      const automatic = week.every((t) => t.date === before[i]) && !week.some((t) => t.winnerId);
+      if (automatic && current !== dates[i]) {
+        await db.update(mlpTiesTable).set({ date: dates[i] })
+          .where(and(eq(mlpTiesTable.eventId, event.id), eq(mlpTiesTable.stage, "regular"), eq(mlpTiesTable.round, i + 1)));
+      }
+      now.push(automatic ? dates[i] : current);
     }
-    if (weeks > 0) {
-      await db.update(mlpTiesTable).set({ date: nextPlayDate(dates[weeks - 1], updated.skipDates) })
+    const playoff = ties.filter((t) => t.stage !== "regular");
+    const last = now.filter(Boolean).sort().pop();
+    if (weeks > 0 && last && playoff.length > 0 && before[weeks - 1]
+      && playoff.every((t) => t.date === nextPlayDate(before[weeks - 1], event.skipDates ?? []) && !t.winnerId)) {
+      await db.update(mlpTiesTable).set({ date: nextPlayDate(last, updated.skipDates ?? []) })
         .where(and(eq(mlpTiesTable.eventId, event.id), ne(mlpTiesTable.stage, "regular")));
     }
   }
@@ -785,7 +797,7 @@ router.delete("/mlp-events/:id/schedule", requireAuth, async (req, res): Promise
   const event = await loadManagedEvent(req, res, param(req, "id"));
   if (!event) return;
   await db.delete(mlpTiesTable).where(eq(mlpTiesTable.eventId, event.id));
-  await db.update(mlpEventsTable).set({ scheduleNotifiedAt: null }).where(eq(mlpEventsTable.id, event.id));
+  await db.update(mlpEventsTable).set({ scheduleNotifiedAt: null, playoffSeeds: null }).where(eq(mlpEventsTable.id, event.id));
   await fillFromWaitlist(event);
   res.json({ success: true });
 });
@@ -819,6 +831,7 @@ router.post("/mlp-events/:id/playoffs", requireAuth, oneAtATime((req) => `mlp:${
   const openers = championshipOpeners(ranked);
   if (openers.length === 0) { res.status(400).json({ error: "At least two teams are needed" }); return; }
   await db.insert(mlpTiesTable).values(openers.map((o) => ({ eventId: event.id, date, ...o })));
+  await db.update(mlpEventsTable).set({ playoffSeeds: ranked }).where(eq(mlpEventsTable.id, event.id));
   res.status(201).json({ success: true });
 });
 
@@ -826,6 +839,7 @@ router.delete("/mlp-events/:id/playoffs", requireAuth, async (req, res): Promise
   const event = await loadManagedEvent(req, res, param(req, "id"));
   if (!event) return;
   await db.delete(mlpTiesTable).where(and(eq(mlpTiesTable.eventId, event.id), ne(mlpTiesTable.stage, "regular")));
+  await db.update(mlpEventsTable).set({ playoffSeeds: null }).where(eq(mlpEventsTable.id, event.id));
   res.json({ success: true });
 });
 
@@ -854,7 +868,7 @@ router.put("/mlp-ties/:tieId/score", requireAuth, oneAtATime((req) => `mlptie:${
     }
   }
 
-  const parsed = cleanScores(req.body.scores);
+  const parsed = cleanScores(req.body.scores, event.gamePoints);
   if ("error" in parsed) { res.status(400).json({ error: parsed.error }); return; }
   const result = tieResult(parsed.scores);
   const winnerId = result.winner === "A" ? tie.teamAId : result.winner === "B" ? tie.teamBId : null;

@@ -80,3 +80,9 @@ ALTER TABLE IF EXISTS clubs ADD COLUMN IF NOT EXISTS address text;
 ALTER TABLE IF EXISTS clubs ADD COLUMN IF NOT EXISTS zip text;
 ALTER TABLE IF EXISTS mlp_events ADD COLUMN IF NOT EXISTS schedule_notified_at timestamptz;
 CREATE TABLE IF NOT EXISTS club_logos (club_id uuid PRIMARY KEY REFERENCES clubs(id) ON DELETE CASCADE, mime text NOT NULL, data text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
+
+-- 2026-12-10: login security, frozen championship seeding, blind lineups
+ALTER TABLE IF EXISTS players ADD COLUMN IF NOT EXISTS sessions_valid_from timestamptz;
+ALTER TABLE IF EXISTS mlp_events ADD COLUMN IF NOT EXISTS playoff_seeds jsonb;
+CREATE TABLE IF NOT EXISTS revoked_tokens (signature text PRIMARY KEY, expires_at timestamptz NOT NULL);
+CREATE TABLE IF NOT EXISTS mlp_lineups (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tie_id uuid NOT NULL REFERENCES mlp_ties(id) ON DELETE CASCADE, team_id uuid NOT NULL REFERENCES mlp_teams(id) ON DELETE CASCADE, lineup jsonb NOT NULL, submitted_by text, updated_at timestamptz NOT NULL DEFAULT now(), CONSTRAINT mlp_lineups_tie_team UNIQUE (tie_id, team_id));

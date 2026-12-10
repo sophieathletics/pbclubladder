@@ -18,3 +18,5 @@ export * from "./matchAttendance";
 export * from "./sessionLadders";
 export * from "./mlpEvents";
 export * from "./mlpFreeAgents";
+export * from "./mlpLineups";
+export * from "./revokedTokens";

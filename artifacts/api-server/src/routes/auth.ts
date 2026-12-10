@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import { db, playersTable, teamInvitationsTable, passwordResetTokensTable } from "@workspace/db";
 import { eq, and, isNull, gt } from "drizzle-orm";
 import { createHash, randomBytes } from "crypto";
-import { hashPassword, verifyPassword, createToken, requireAuth } from "../lib/auth";
+import { hashPassword, verifyPassword, needsRehash, createToken, requireAuth, revokeToken, tokenFromRequest } from "../lib/auth";
 import { sendPasswordResetEmail, sendVerificationEmail, sendNoTeamNudgeEmail } from "../lib/email";
 import { logger } from "../lib/logger";
 
@@ -106,11 +106,18 @@ router.post("/auth/login", async (req, res): Promise<void> => {
     return;
   }
 
+  // Accounts created before the stronger password storage are upgraded at their next login.
+  if (needsRehash(player.passwordHash)) {
+    await db.update(playersTable).set({ passwordHash: hashPassword(password) }).where(eq(playersTable.id, player.id)).catch(() => {});
+  }
   const token = createToken(player.id);
   res.json({ player: sanitizePlayer(player), token });
 });
 
-router.post("/auth/logout", async (_req, res): Promise<void> => {
+// Logging out ends this login for good: the token is refused from now on.
+router.post("/auth/logout", async (req, res): Promise<void> => {
+  const token = tokenFromRequest(req);
+  if (token) await revokeToken(token).catch(() => {});
   res.json({ success: true, message: "Logged out" });
 });
 
@@ -159,10 +166,11 @@ router.post("/auth/change-password", requireAuth, async (req, res): Promise<void
     return;
   }
 
+  // Every other device is logged out; this one gets a fresh login in the reply.
   const passwordHash = hashPassword(newPassword);
-  await db.update(playersTable).set({ passwordHash }).where(eq(playersTable.id, player.id));
+  await db.update(playersTable).set({ passwordHash, sessionsValidFrom: new Date() }).where(eq(playersTable.id, player.id));
 
-  res.json({ success: true, message: "Password changed" });
+  res.json({ success: true, message: "Password changed", token: createToken(player.id) });
 });
 
 // Request a password reset link. Always returns 200 to avoid leaking which emails are registered.
@@ -231,8 +239,11 @@ router.post("/auth/reset-password", async (req, res): Promise<void> => {
   }
 
   const tokenRow = claimed[0];
+  // Every device is logged out, and any other reset link still open for this account stops working.
   const passwordHash = hashPassword(newPassword);
-  await db.update(playersTable).set({ passwordHash }).where(eq(playersTable.id, tokenRow.playerId));
+  await db.update(playersTable).set({ passwordHash, sessionsValidFrom: new Date() }).where(eq(playersTable.id, tokenRow.playerId));
+  await db.update(passwordResetTokensTable).set({ usedAt: now })
+    .where(and(eq(passwordResetTokensTable.playerId, tokenRow.playerId), isNull(passwordResetTokensTable.usedAt)));
   logger.info({ playerId: tokenRow.playerId }, "Password reset completed");
 
   res.json({ success: true, message: "Password updated. You can now sign in." });
@@ -268,7 +279,7 @@ router.post("/auth/resend-verification", requireAuth, async (req, res): Promise<
 });
 
 export function sanitizePlayer(player: any) {
-  const { passwordHash, emailVerificationToken, ...safe } = player;
+  const { passwordHash, emailVerificationToken, sessionsValidFrom, ...safe } = player;
   return safe;
 }
 

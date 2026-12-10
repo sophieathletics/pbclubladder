@@ -6,7 +6,7 @@ import {
 } from "@workspace/db";
 import { eq, and, asc, desc, inArray, isNull, sql } from "drizzle-orm";
 import { oneAtATime } from "../lib/lock";
-import { requireAuth, isClubAdmin, parseToken } from "../lib/auth";
+import { requireAuth, isClubAdmin, playerFromToken } from "../lib/auth";
 import {
   computeStandings, pickByes, planUpDownRound, nextUpDownOrder, planMixerRound, buildPairHistory,
   type PartnerMode,
@@ -26,11 +26,7 @@ const param = (req: Request, name: string) => String(req.params[name]);
 
 async function optionalPlayer(req: Request): Promise<Player | null> {
   const header = req.headers.authorization;
-  const token = header?.startsWith("Bearer ") ? header.slice(7) : null;
-  const parsed = token ? parseToken(token) : null;
-  if (!parsed) return null;
-  const [player] = await db.select().from(playersTable).where(eq(playersTable.id, parsed.playerId));
-  return player && player.isActive ? player : null;
+  return playerFromToken(header?.startsWith("Bearer ") ? header.slice(7) : undefined);
 }
 
 async function loadLadder(id: string, res: Response): Promise<Ladder | null> {
@@ -542,11 +538,15 @@ router.put("/session-games/:gameId/score", requireAuth, async (req, res): Promis
   const scoreB = Number(req.body?.scoreB);
   if (!clear) {
     const ok = (n: number) => Number.isInteger(n) && n >= 0 && n <= 99;
-    if (req.body?.scoreA == null || req.body?.scoreB == null || !ok(scoreA) || !ok(scoreB)) {
+    if (req.body?.scoreA == null || req.body?.scoreB == null || req.body.scoreA === "" || req.body.scoreB === "" || !ok(scoreA) || !ok(scoreB)) {
       res.status(400).json({ error: "Enter both scores as whole numbers" });
       return;
     }
     if (scoreA === scoreB) { res.status(400).json({ error: "A game cannot end in a tie" }); return; }
+    if (ladder.gamePoints > 0 && Math.max(scoreA, scoreB) < ladder.gamePoints) {
+      res.status(400).json({ error: `${scoreA}-${scoreB} cannot be right: games are played to ${ladder.gamePoints}, so the winner needs at least ${ladder.gamePoints} points.` });
+      return;
+    }
   }
   const [updated] = await db.update(sessionGamesTable)
     .set({ scoreA: clear ? null : scoreA, scoreB: clear ? null : scoreB, updatedAt: new Date() })

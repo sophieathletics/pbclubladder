@@ -32,16 +32,20 @@ export function tieResult(scores: Scores): TieResult {
 }
 
 // Validates and tidies a submitted scoresheet. Returns an error message or the clean scores.
-export function cleanScores(input: unknown): { error: string } | { scores: Scores } {
+export function cleanScores(input: unknown, gamePoints = 0): { error: string } | { scores: Scores } {
   if (!input || typeof input !== "object") return { error: "Scores are missing" };
   const out: Scores = {};
   for (const k of [...REGULAR_GAMES, "db"] as GameKey[]) {
     const g = (input as Record<string, unknown>)[k];
     if (g == null) continue;
     if (!Array.isArray(g) || g.length !== 2) return { error: "Each game needs two scores" };
+    if (g.some((v) => v === null || v === "" || typeof v === "boolean")) return { error: "Each game needs two scores" };
     const [a, b] = g.map(Number);
     if (![a, b].every((n) => Number.isInteger(n) && n >= 0 && n <= 99)) return { error: "Scores must be whole numbers from 0 to 99" };
     if (a === b) return { error: "A game cannot end level. Check the scores." };
+    // Catches typos such as 1-5 for 15-5: nobody wins a game without reaching the target.
+    const target = k === "db" ? Math.min(gamePoints, 21) : gamePoints;
+    if (target > 0 && Math.max(a, b) < target) return { error: `${a}-${b} cannot be right: games are played to ${target}, so the winner needs at least ${target} points.` };
     out[k] = [a, b];
   }
   // The dreambreaker only exists when the four games are split 2-2.

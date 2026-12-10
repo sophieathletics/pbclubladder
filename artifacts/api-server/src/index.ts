@@ -2,6 +2,7 @@ import app from "./app";
 import { logger } from "./lib/logger";
 import { pool } from "@workspace/db";
 import { syncClubMembers } from "./lib/clubMembers";
+import { loadRevokedTokens } from "./lib/auth";
 
 const rawPort = process.env["PORT"];
 
@@ -30,6 +31,10 @@ async function ensureSchema(): Promise<void> {
     await pool.query(`ALTER TABLE IF EXISTS clubs ADD COLUMN IF NOT EXISTS address text`);
     await pool.query(`ALTER TABLE IF EXISTS clubs ADD COLUMN IF NOT EXISTS zip text`);
     await pool.query(`ALTER TABLE IF EXISTS mlp_events ADD COLUMN IF NOT EXISTS schedule_notified_at timestamptz`);
+    await pool.query(`ALTER TABLE IF EXISTS players ADD COLUMN IF NOT EXISTS sessions_valid_from timestamptz`);
+    await pool.query(`ALTER TABLE IF EXISTS mlp_events ADD COLUMN IF NOT EXISTS playoff_seeds jsonb`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS revoked_tokens (signature text PRIMARY KEY, expires_at timestamptz NOT NULL)`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS mlp_lineups (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tie_id uuid NOT NULL REFERENCES mlp_ties(id) ON DELETE CASCADE, team_id uuid NOT NULL REFERENCES mlp_teams(id) ON DELETE CASCADE, lineup jsonb NOT NULL, submitted_by text, updated_at timestamptz NOT NULL DEFAULT now(), CONSTRAINT mlp_lineups_tie_team UNIQUE (tie_id, team_id))`);
     await pool.query(`CREATE TABLE IF NOT EXISTS club_logos (club_id uuid PRIMARY KEY REFERENCES clubs(id) ON DELETE CASCADE, mime text NOT NULL, data text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())`);
     await pool.query(`ALTER TABLE IF EXISTS session_ladder_entries ADD COLUMN IF NOT EXISTS waitlisted boolean NOT NULL DEFAULT false`);
     // Players looking for a team. Only created once the MLP tables themselves exist.
@@ -57,6 +62,7 @@ async function ensureSchema(): Promise<void> {
 await ensureSchema();
 // Existing event participants become club members (add-only).
 syncClubMembers().catch(() => {});
+loadRevokedTokens().catch(() => {});
 
 app.listen(port, (err) => {
   if (err) {

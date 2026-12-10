@@ -20,6 +20,8 @@ export const mlpEventsTable = pgTable("mlp_events", {
   isActive: boolean("is_active").notNull().default(true),
   // When the club last emailed the schedule to the players.
   scheduleNotifiedAt: timestamp("schedule_notified_at", { withTimezone: true }),
+  // Standings order frozen when championship day is set up, so later changes cannot re-pair the bracket.
+  playoffSeeds: jsonb("playoff_seeds").$type<string[]>(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

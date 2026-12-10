@@ -1,7 +1,8 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import express from "express";
 import { db, teamsTable, seasonsTable, laddersTable, playersTable, challengesTable } from "@workspace/db";
-import { eq, and, isNull, or } from "drizzle-orm";
+import { eq, and, isNull, or, sql } from "drizzle-orm";
+import { oneAtATime } from "../lib/lock";
 import { requireAuth } from "../lib/auth";
 import { getStripe, getWebhookSecret, isStripeConfigured } from "../lib/stripe";
 import { logger } from "../lib/logger";
@@ -93,28 +94,16 @@ export async function refundPlayer(teamId: string, playerSlot: 1 | 2, force: boo
 
 // Mark a specific player as paid, and if both teammates have paid, mark the team paid.
 async function markPlayerPaid(teamId: string, payerId: string, paymentIntentId: string) {
-  const [team] = await db.select().from(teamsTable).where(eq(teamsTable.id, teamId)).limit(1);
-  if (!team) return;
-
-  const patch: any = {};
-  if (team.player1Id === payerId && !team.player1PaidAt) {
-    patch.player1PaidAt = new Date();
-    patch.player1StripePaymentIntentId = paymentIntentId;
-  } else if (team.player2Id === payerId && !team.player2PaidAt) {
-    patch.player2PaidAt = new Date();
-    patch.player2StripePaymentIntentId = paymentIntentId;
-  }
-
-  const bothPaid =
-    (team.player1PaidAt || patch.player1PaidAt) && (team.player2PaidAt || patch.player2PaidAt);
-  if (bothPaid && team.paymentStatus !== "paid") {
-    patch.paymentStatus = "paid";
-  }
-
-  if (Object.keys(patch).length > 0) {
-    await db.update(teamsTable).set(patch).where(eq(teamsTable.id, teamId));
-    logger.info({ teamId, payerId, paymentIntentId, bothPaid }, "Player marked paid");
-  }
+  // Each step is one statement that checks and writes together, so two teammates paying
+  // at the same moment cannot overwrite each other.
+  await db.update(teamsTable).set({ player1PaidAt: new Date(), player1StripePaymentIntentId: paymentIntentId })
+    .where(and(eq(teamsTable.id, teamId), eq(teamsTable.player1Id, payerId), isNull(teamsTable.player1PaidAt)));
+  await db.update(teamsTable).set({ player2PaidAt: new Date(), player2StripePaymentIntentId: paymentIntentId })
+    .where(and(eq(teamsTable.id, teamId), eq(teamsTable.player2Id, payerId), isNull(teamsTable.player2PaidAt)));
+  const done = await db.update(teamsTable).set({ paymentStatus: "paid" })
+    .where(and(eq(teamsTable.id, teamId), sql`${teamsTable.player1PaidAt} is not null and ${teamsTable.player2PaidAt} is not null and ${teamsTable.paymentStatus} <> 'paid'`))
+    .returning({ id: teamsTable.id });
+  logger.info({ teamId, payerId, paymentIntentId, bothPaid: done.length > 0 }, "Player marked paid");
 }
 
 // Webhook MUST receive raw body.
@@ -165,7 +154,10 @@ router.post(
         logger.warn({ teamId: pi.metadata?.teamId, payerId: pi.metadata?.payerId, paymentIntentId: pi.id }, "Payment failed");
       }
     } catch (err: any) {
-      logger.error({ err: err?.message }, "Webhook handler error");
+      // Answering with an error makes Stripe send the event again later, so the payment is not lost.
+      logger.error({ err: err?.message, eventId: event.id }, "Webhook handler error");
+      res.status(500).json({ error: "Could not record this event yet" });
+      return;
     }
 
     res.json({ received: true });
@@ -173,7 +165,7 @@ router.post(
 );
 
 // Create a PaymentIntent for the CURRENT player's share of the entry fee.
-router.post("/payments/create-intent", express.json(), requireAuth, async (req, res): Promise<void> => {
+router.post("/payments/create-intent", express.json(), requireAuth, oneAtATime((req) => `pay:${(req as any).player?.id}:${req.body?.teamId}`), async (req, res): Promise<void> => {
   if (!isStripeConfigured()) {
     res.status(503).json({ error: "Payments are not configured on this server" });
     return;
@@ -240,6 +232,10 @@ router.post("/payments/create-intent", express.json(), requireAuth, async (req, 
         res.status(400).json({ error: "You have already paid your entry fee" });
         return;
       }
+      if (existing.status === "processing" || existing.status === "requires_capture") {
+        res.status(409).json({ error: "Your payment is being processed. Please check again in a few minutes before paying a second time." });
+        return;
+      }
     } catch (err: any) {
       logger.warn({ err: err?.message }, "Failed to retrieve existing PaymentIntent; creating new one");
     }
@@ -256,6 +252,9 @@ router.post("/payments/create-intent", express.json(), requireAuth, async (req, 
       seasonId: season.id,
       payerId: player.id,
     },
+  }, {
+    // The same request sent twice gives the same payment, never a second one.
+    idempotencyKey: `entry-${team.id}-${player.id}-${myIntentId ?? "first"}`,
   });
 
   const patch: any = {};

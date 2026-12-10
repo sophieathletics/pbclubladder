@@ -1,3 +1,4 @@
+import { useAuth } from "@/lib/auth-context";
 import { useState } from "react";
 import { useGetCurrentPlayer, useUpdateProfile, useChangePassword } from "@workspace/api-client-react";
 import { MainLayout } from "@/components/layout/main-layout";
@@ -24,6 +25,7 @@ function ProfileContent() {
   const { data: player } = useGetCurrentPlayer();
   const updateProfile = useUpdateProfile();
   const changePassword = useChangePassword();
+  const { setToken } = useAuth();
   const { toast } = useToast();
   const qc = useQueryClient();
 
@@ -51,8 +53,10 @@ function ProfileContent() {
     changePassword.mutate(
       { data: { currentPassword, newPassword } },
       {
-        onSuccess: () => {
-          toast({ title: "Password changed!" });
+        onSuccess: (data: any) => {
+          // Other devices are logged out; this one carries on with the fresh login from the server.
+          if (data?.token) setToken(data.token);
+          toast({ title: "Password changed!", description: "Your other devices have been logged out." });
           setCurrentPassword("");
           setNewPassword("");
         },

@@ -19,6 +19,8 @@ export const playersTable = pgTable("players", {
   emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
   emailVerified: boolean("email_verified").notNull().default(false),
   emailVerificationToken: text("email_verification_token"),
+  // Logins made before this moment are no longer accepted (set when the password changes).
+  sessionsValidFrom: timestamp("sessions_valid_from", { withTimezone: true }),
 });
 
 export const insertPlayerSchema = createInsertSchema(playersTable).omit({ id: true, createdAt: true });
