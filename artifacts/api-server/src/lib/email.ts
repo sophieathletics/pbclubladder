@@ -8,9 +8,19 @@ const REPLY_TO = process.env.REPLY_TO_EMAIL ?? "info@pbclubladder.com";
 const CLUB_NAME = "PB Club Ladder";
 
 interface EmailPayload {
+  // Club the email is about: shown as "<club> via PB Club Ladder". The sending address stays ours.
+  fromName?: string | null;
   to: string | string[];
   subject: string;
   html: string;
+}
+
+// "Body Kinetics Sports Club via PB Club Ladder <noreply@...>". Only the display name changes.
+function fromFor(clubName?: string | null): string {
+  const name = (clubName ?? "").replace(/[\r\n"<>\\,;:@]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!name) return FROM_EMAIL;
+  const address = /<([^>]+)>/.exec(FROM_EMAIL)?.[1] ?? FROM_EMAIL;
+  return `"${name} via ${CLUB_NAME}" <${address}>`;
 }
 
 function getResend(): Resend | null {
@@ -27,7 +37,7 @@ async function sendEmail(payload: EmailPayload): Promise<void> {
   }
   try {
     const { error } = await resend.emails.send({
-      from: FROM_EMAIL,
+      from: fromFor(payload.fromName),
       replyTo: REPLY_TO,
       to: Array.isArray(payload.to) ? payload.to : [payload.to],
       subject: payload.subject,
@@ -548,6 +558,7 @@ function mlpWhenHtml(i: MlpSignupInfo): string {
 export async function sendMlpSignupConfirmationEmail(to: string, i: MlpSignupInfo): Promise<void> {
   if (i.waitlistPosition) {
     await sendEmail({
+    fromName: i.clubName,
       to,
       subject: `You are on the waiting list: ${i.leagueName}`,
       html: baseTemplate(
@@ -563,6 +574,7 @@ export async function sendMlpSignupConfirmationEmail(to: string, i: MlpSignupInf
     return;
   }
   await sendEmail({
+    fromName: i.clubName,
     to,
     subject: `Your team ${i.teamName} is signed up: ${i.leagueName}`,
     html: baseTemplate(
@@ -583,6 +595,7 @@ export async function sendMlpSignupAdminEmail(to: string[], i: MlpSignupInfo): P
   if (to.length === 0) return;
   if (i.waitlistPosition) {
     await sendEmail({
+    fromName: i.clubName,
       to,
       subject: `Waiting list for ${i.leagueName}: ${i.teamName} (number ${i.waitlistPosition})`,
       html: baseTemplate(
@@ -598,6 +611,7 @@ export async function sendMlpSignupAdminEmail(to: string[], i: MlpSignupInfo): P
   }
   const count = i.maxTeams ? `${i.teamCount} of ${i.maxTeams} teams` : `${i.teamCount} ${i.teamCount === 1 ? "team" : "teams"}`;
   await sendEmail({
+    fromName: i.clubName,
     to,
     subject: `New team in ${i.leagueName}: ${i.teamName} (${count})`,
     html: baseTemplate(
@@ -611,9 +625,10 @@ export async function sendMlpSignupAdminEmail(to: string[], i: MlpSignupInfo): P
   });
 }
 
-export async function sendMlpTeamLeftAdminEmail(to: string[], i: { eventId: string; leagueName: string; teamName: string; captainName: string }): Promise<void> {
+export async function sendMlpTeamLeftAdminEmail(to: string[], i: { eventId: string; leagueName: string; clubName?: string; teamName: string; captainName: string }): Promise<void> {
   if (to.length === 0) return;
   await sendEmail({
+    fromName: i.clubName,
     to,
     subject: `Team withdrew from ${i.leagueName}: ${i.teamName}`,
     html: baseTemplate(
@@ -626,6 +641,7 @@ export async function sendMlpTeamLeftAdminEmail(to: string[], i: { eventId: stri
 
 export async function sendMlpSpotOpenedEmail(to: string, i: { eventId: string; leagueName: string; clubName: string; teamName: string }): Promise<void> {
   await sendEmail({
+    fromName: i.clubName,
     to,
     subject: `A spot opened: ${i.teamName} is in ${i.leagueName}`,
     html: baseTemplate(
@@ -638,9 +654,10 @@ export async function sendMlpSpotOpenedEmail(to: string, i: { eventId: string; l
   });
 }
 
-export async function sendMlpSpotFilledAdminEmail(to: string[], i: { eventId: string; leagueName: string; teamName: string; captainName: string }): Promise<void> {
+export async function sendMlpSpotFilledAdminEmail(to: string[], i: { eventId: string; leagueName: string; clubName?: string; teamName: string; captainName: string }): Promise<void> {
   if (to.length === 0) return;
   await sendEmail({
+    fromName: i.clubName,
     to,
     subject: `Waiting list: ${i.teamName} moved into ${i.leagueName}`,
     html: baseTemplate(
@@ -660,6 +677,7 @@ const mlpLeagueUrl = (i: MlpLeagueRef) => `${APP_URL}/mlp/${i.eventId}`;
 export async function sendMlpFreeAgentAdminEmail(to: string[], i: MlpLeagueRef & { playerName: string; gender: string; level: string; note?: string | null }): Promise<void> {
   if (to.length === 0) return;
   await sendEmail({
+    fromName: i.clubName,
     to,
     subject: `Player looking for a team in ${i.leagueName}: ${i.playerName}`,
     html: baseTemplate(
@@ -674,6 +692,7 @@ export async function sendMlpFreeAgentAdminEmail(to: string[], i: MlpLeagueRef &
 
 export async function sendMlpTeamInviteEmail(to: string, i: MlpLeagueRef & { teamName: string; captainName: string }): Promise<void> {
   await sendEmail({
+    fromName: i.clubName,
     to,
     subject: `${i.teamName} invites you to join their team: ${i.leagueName}`,
     html: baseTemplate(
@@ -687,6 +706,7 @@ export async function sendMlpTeamInviteEmail(to: string, i: MlpLeagueRef & { tea
 
 export async function sendMlpInviteAnswerEmail(to: string, i: MlpLeagueRef & { teamName: string; playerFirstName: string; accepted: boolean }): Promise<void> {
   await sendEmail({
+    fromName: i.clubName,
     to,
     subject: i.accepted ? `${i.playerFirstName} joined ${i.teamName}` : `${i.playerFirstName} declined your invitation`,
     html: baseTemplate(
@@ -703,6 +723,7 @@ export async function sendMlpInviteAnswerEmail(to: string, i: MlpLeagueRef & { t
 
 export async function sendMlpPlacedEmail(to: string, i: MlpLeagueRef & { teamName: string; isNewTeam: boolean }): Promise<void> {
   await sendEmail({
+    fromName: i.clubName,
     to,
     subject: `You are on a team: ${i.teamName} (${i.leagueName})`,
     html: baseTemplate(

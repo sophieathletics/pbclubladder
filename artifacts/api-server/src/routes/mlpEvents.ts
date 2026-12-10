@@ -154,6 +154,9 @@ async function forfeitWithdrawn(eventId: string): Promise<boolean> {
   return open.length > 0;
 }
 
+const clubNameOf = async (clubId: string) =>
+  (await db.select({ name: clubsTable.name }).from(clubsTable).where(eq(clubsTable.id, clubId)).limit(1))[0]?.name;
+
 async function clubAdminEmails(clubId: string): Promise<string[]> {
   const rows = await db.select({ email: playersTable.email }).from(clubMembersTable)
     .innerJoin(playersTable, eq(clubMembersTable.playerId, playersTable.id))
@@ -546,8 +549,8 @@ router.delete("/mlp-teams/:teamId", requireAuth, async (req, res): Promise<void>
   if (!ctx.team.waitlisted) await fillFromWaitlist(ctx.event);
   res.json({ success: true });
   if (!ctx.admin && !ctx.team.waitlisted) {
-    clubAdminEmails(ctx.event.clubId).then((to) => sendMlpTeamLeftAdminEmail(to, {
-      eventId: ctx.event.id, leagueName: ctx.event.name, teamName: ctx.team.name, captainName: ctx.team.captainName ?? "The captain",
+    clubAdminEmails(ctx.event.clubId).then(async (to) => sendMlpTeamLeftAdminEmail(to, {
+      clubName: await clubNameOf(ctx.event.clubId), eventId: ctx.event.id, leagueName: ctx.event.name, teamName: ctx.team.name, captainName: ctx.team.captainName ?? "The captain",
     })).catch(() => {});
   }
 });
@@ -759,7 +762,7 @@ router.post("/mlp-events/:id/free-agents", requireAuth, async (req, res): Promis
   await db.insert(mlpFreeAgentsTable).values({ eventId: event.id, playerId: player.id, gender, level, note });
   res.status(201).json({ success: true });
   clubAdminEmails(event.clubId).then((to) => sendMlpFreeAgentAdminEmail(to, {
-    eventId: event.id, leagueName: event.name, playerName: player.fullName, gender, level, note,
+    clubName: club.name, eventId: event.id, leagueName: event.name, playerName: player.fullName, gender, level, note,
   })).catch(() => {});
 });
 
@@ -796,7 +799,7 @@ router.post("/mlp-free-agents/:agentId/invite", requireAuth, async (req, res): P
   if (existing) { res.status(409).json({ error: existing.status === "declined" ? "This player declined your invitation." : "You already invited this player." }); return; }
   await db.insert(mlpTeamInvitesTable).values({ freeAgentId: ctx.agent.id, teamId: team.id });
   res.status(201).json({ success: true });
-  sendMlpTeamInviteEmail(ctx.player.email, { eventId: ctx.event.id, leagueName: ctx.event.name, teamName: team.name, captainName: team.captainName ?? "The captain" }).catch(() => {});
+  sendMlpTeamInviteEmail(ctx.player.email, { clubName: await clubNameOf(ctx.event.clubId), eventId: ctx.event.id, leagueName: ctx.event.name, teamName: team.name, captainName: team.captainName ?? "The captain" }).catch(() => {});
 });
 
 // The invited player answers.
@@ -821,7 +824,7 @@ router.post("/mlp-invites/:inviteId/:answer", requireAuth, async (req, res): Pro
   }
   res.json({ success: true });
   if (row.team.captainEmail && event) {
-    sendMlpInviteAnswerEmail(row.team.captainEmail, { eventId: event.id, leagueName: event.name, teamName: row.team.name, playerFirstName: firstNameOf(me), accepted: answer === "accept" }).catch(() => {});
+    sendMlpInviteAnswerEmail(row.team.captainEmail, { clubName: await clubNameOf(event.clubId), eventId: event.id, leagueName: event.name, teamName: row.team.name, playerFirstName: firstNameOf(me), accepted: answer === "accept" }).catch(() => {});
   }
 });
 
@@ -851,7 +854,7 @@ router.post("/mlp-free-agents/:agentId/place", requireAuth, async (req, res): Pr
     placedOn = team.name;
   }
   res.json({ success: true });
-  sendMlpPlacedEmail(ctx.player.email, { eventId: ctx.event.id, leagueName: ctx.event.name, teamName: placedOn, isNewTeam: !!newTeamName }).catch(() => {});
+  sendMlpPlacedEmail(ctx.player.email, { clubName: await clubNameOf(ctx.event.clubId), eventId: ctx.event.id, leagueName: ctx.event.name, teamName: placedOn, isNewTeam: !!newTeamName }).catch(() => {});
 });
 
 router.delete("/mlp-free-agents/:agentId", requireAuth, async (req, res): Promise<void> => {
