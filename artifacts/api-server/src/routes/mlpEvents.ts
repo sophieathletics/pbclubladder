@@ -259,9 +259,9 @@ router.get("/mlp-events/:id", async (req, res): Promise<void> => {
   if (!event) return;
   const [club] = await db.select({ slug: clubsTable.slug, name: clubsTable.name, status: clubsTable.status })
     .from(clubsTable).where(eq(clubsTable.id, event.clubId)).limit(1);
-  const player = await optionalPlayer(req);
-  const canManage = player ? await isClubAdmin(player, event.clubId) : false;
-  if (!canManage && (!event.isActive || club?.status !== "approved")) {
+  const realPlayer = await optionalPlayer(req);
+  const adminViewer = realPlayer ? await isClubAdmin(realPlayer, event.clubId) : false;
+  if (!adminViewer && (!event.isActive || club?.status !== "approved")) {
     res.status(404).json({ error: "Event not found" });
     return;
   }
@@ -269,7 +269,17 @@ router.get("/mlp-events/:id", async (req, res): Promise<void> => {
   const waiting = await waitingTeams(event.id);
   const ties = await eventTies(event.id);
   const regular = ties.filter((t) => t.stage === "regular");
-  const myEmail = player?.email.toLowerCase();
+  // "View as": a club admin can look at the page the way a captain, a teammate or a visitor gets it.
+  // It only changes what is shown. Anything the admin does from there is still done as the admin.
+  const as = adminViewer && ["captain", "player", "visitor"].includes(String(req.query.as)) ? String(req.query.as) : null;
+  const previewTeam = as && as !== "visitor" ? [...teams, ...waiting].find((t) => t.id === String(req.query.team)) : undefined;
+  const preview = as === "visitor" || previewTeam ? { as: as!, teamId: previewTeam?.id ?? null } : null;
+  const canManage = adminViewer && !preview;
+  const player = preview ? null : realPlayer;
+  const myEmail = !preview ? realPlayer?.email.toLowerCase()
+    : preview.as === "captain" ? previewTeam?.captainEmail ?? undefined
+      : preview.as === "player" ? teamPlayers(previewTeam!).find((p) => !p.isCaptain && p.email)?.email ?? undefined
+        : undefined;
   const isMine = (t: Team) => !!myEmail && t.captainEmail === myEmail;
   const teamView = (t: Team) => ({
     id: t.id, name: t.name, captainName: t.captainName, withdrawn: !!t.withdrawnAt,
@@ -290,6 +300,8 @@ router.get("/mlp-events/:id", async (req, res): Promise<void> => {
     event,
     club: club ? { slug: club.slug, name: club.name } : null,
     canManage,
+    adminViewer,
+    preview,
     // Players looking for a team. The club sees everything; a captain sees first name, gender and level only.
     freeAgentCount: agents.length,
     freeAgents: canManage

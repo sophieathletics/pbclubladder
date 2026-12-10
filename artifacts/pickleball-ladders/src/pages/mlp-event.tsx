@@ -53,9 +53,13 @@ function useActions(id: string) {
 export default function MlpEventPage() {
   const { id } = useParams<{ id: string }>();
   const { token } = useAuth();
+  const [viewAs, setViewAs] = useState<{ as: string; team: string }>({ as: "admin", team: "" });
+  const previewQuery = viewAs.as === "visitor" ? "?as=visitor"
+    : viewAs.as !== "admin" && viewAs.team ? `?as=${viewAs.as}&team=${viewAs.team}` : "";
   const { data, isLoading, error } = useQuery<View>({
-    queryKey: ["mlp-event", id, !!token],
-    queryFn: () => apiFetch(`/api/mlp-events/${id}`),
+    queryKey: ["mlp-event", id, !!token, previewQuery],
+    queryFn: () => apiFetch(`/api/mlp-events/${id}${previewQuery}`),
+    placeholderData: (prev) => prev,
     enabled: !!id,
     refetchInterval: 30_000,
   });
@@ -73,7 +77,46 @@ export default function MlpEventPage() {
       </MainLayout>
     );
   }
-  return <MainLayout><EventView data={data} /></MainLayout>;
+  return (
+    <MainLayout>
+      {data.adminViewer && <ViewAsBar data={data} viewAs={viewAs} setViewAs={setViewAs} />}
+      <EventView data={data} />
+    </MainLayout>
+  );
+}
+
+// Club admins only: look at the league the way a captain, a teammate or a visitor sees it.
+function ViewAsBar({ data, viewAs, setViewAs }: { data: View; viewAs: { as: string; team: string }; setViewAs: (v: { as: string; team: string }) => void }) {
+  const all: any[] = [...(data.teams ?? []), ...(data.waitlist ?? [])];
+  const needsTeam = viewAs.as === "captain" || viewAs.as === "player";
+  const cls = "h-8 rounded-md border border-input bg-background px-2 text-sm";
+  return (
+    <div className="max-w-3xl mx-auto px-4 pt-4">
+      <div className={`rounded-md border p-3 text-sm ${viewAs.as === "admin" ? "bg-muted/30" : "border-amber-400 bg-amber-50"}`}>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium">View as</span>
+          <select className={cls} value={viewAs.as} data-testid="select-view-as"
+            onChange={(e) => setViewAs({ as: e.target.value, team: viewAs.team || all[0]?.id || "" })}>
+            <option value="admin">Club admin (me)</option>
+            <option value="captain" disabled={all.length === 0}>A team captain</option>
+            <option value="player" disabled={all.length === 0}>A teammate</option>
+            <option value="visitor">Someone not on a team</option>
+          </select>
+          {needsTeam && (
+            <select className={cls} value={viewAs.team} data-testid="select-view-team" onChange={(e) => setViewAs({ ...viewAs, team: e.target.value })}>
+              {all.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          )}
+          {viewAs.as !== "admin" && <Button size="sm" variant="outline" onClick={() => setViewAs({ as: "admin", team: "" })}>Back to my view</Button>}
+        </div>
+        {viewAs.as !== "admin" && (
+          <p className="text-xs text-muted-foreground mt-2">
+            This is a preview of what that person sees. Anything you change from here is real{!data.event.isActive ? ". This league is hidden, so real players can't open it until you show it" : ""}.
+          </p>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function EventView({ data }: { data: View }) {
