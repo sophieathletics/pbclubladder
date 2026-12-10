@@ -102,7 +102,17 @@ function LadderView({ data }: { data: View }) {
         {ladder.description && <p className="text-sm text-muted-foreground mt-2">{ladder.description}</p>}
 
         <div className="mt-4">
-          {myEntryId ? (
+          {data.myWaitlistPosition ? (
+            <div className="flex items-center gap-3 flex-wrap" data-testid="weekly-on-waitlist">
+              <span className="inline-flex items-center gap-1 text-sm font-semibold text-amber-800 bg-amber-100 px-3 py-1.5 rounded-md">
+                You're number {data.myWaitlistPosition} on the waiting list
+              </span>
+              <Button size="sm" variant="ghost" onClick={() => run(() => apiFetch(`/api/session-ladders/${ladder.id}/leave`, { method: "POST" }), "You've left the waiting list")}>
+                Leave the waiting list
+              </Button>
+              <p className="w-full text-xs text-muted-foreground">You move in automatically, and get an email, when a spot opens.</p>
+            </div>
+          ) : myEntryId ? (
             <div className="flex items-center gap-3 flex-wrap">
               <span className="inline-flex items-center gap-1 text-sm font-semibold text-green-700 bg-green-500/10 px-3 py-1.5 rounded-md">
                 <Check className="w-4 h-4" /> You're in: {nameOf.get(myEntryId)}
@@ -124,11 +134,12 @@ function LadderView({ data }: { data: View }) {
                 )}
                 <Button
                   disabled={fixed && !partnerName.trim()}
-                  onClick={() => run(() => apiFetch(`/api/session-ladders/${ladder.id}/join`, { method: "POST", body: JSON.stringify({ partnerName }) }), "You're signed up!")}
+                  onClick={() => run(() => apiFetch(`/api/session-ladders/${ladder.id}/join`, { method: "POST", body: JSON.stringify({ partnerName }) }), data.full ? "You're on the waiting list" : "You're signed up!")}
                   data-testid="btn-join-weekly"
                 >
-                  Sign up
+                  {data.full ? "Join the waiting list" : "Sign up"}
                 </Button>
+                {data.full && <p className="w-full text-xs text-muted-foreground">This ladder is full ({ladder.maxPlayers} {fixed ? "pairs" : "players"}). You move in automatically when a spot opens.</p>}
               </div>
             ) : (
               <Button asChild><Link href="/register">Create an account to sign up</Link></Button>
@@ -143,7 +154,7 @@ function LadderView({ data }: { data: View }) {
         <TabsList className="mb-4 flex-wrap h-auto">
           <TabsTrigger value="play">Courts</TabsTrigger>
           <TabsTrigger value="standings">Standings</TabsTrigger>
-          <TabsTrigger value="players">{fixed ? "Pairs" : "Players"} ({entries.length})</TabsTrigger>
+          <TabsTrigger value="players">{fixed ? "Pairs" : "Players"} ({ladder.maxPlayers ? `${entries.length} of ${ladder.maxPlayers}` : entries.length})</TabsTrigger>
           {canManage && <TabsTrigger value="settings">Settings</TabsTrigger>}
         </TabsList>
 
@@ -205,6 +216,27 @@ function LadderView({ data }: { data: View }) {
               <CardContent className="p-0 divide-y">
                 {entries.length === 0 && <p className="p-6 text-sm text-center text-muted-foreground">Nobody has signed up yet.</p>}
                 {entries.map((e: any) => <p key={e.id} className="p-3 text-sm">{e.name}</p>)}
+              </CardContent>
+            </Card>
+          )}
+          {(data.waitlist ?? []).length > 0 && (
+            <Card className="border-amber-300 mt-4" data-testid="weekly-waitlist">
+              <CardHeader>
+                <CardTitle className="text-base">Waiting list ({data.waitlist.length})</CardTitle>
+                <p className="text-xs text-muted-foreground">In order of sign-up. The first one moves in automatically when a spot opens{canManage ? ", or when you raise the maximum in Settings" : ""}.</p>
+              </CardHeader>
+              <CardContent className="p-0 divide-y">
+                {data.waitlist.map((e: any, i: number) => (
+                  <div key={e.id} className="p-3 flex items-center justify-between gap-2 text-sm">
+                    <span><span className="inline-block w-6 text-muted-foreground">{i + 1}.</span>{e.name}</span>
+                    {canManage && (
+                      <Button size="sm" variant="ghost" className="h-7 text-xs text-destructive"
+                        onClick={() => run(() => apiFetch(`/api/session-ladders/${ladder.id}/entries/${e.id}`, { method: "DELETE" }), "Removed from the waiting list")}>
+                        Remove
+                      </Button>
+                    )}
+                  </div>
+                ))}
               </CardContent>
             </Card>
           )}
@@ -560,7 +592,7 @@ function SettingsAdmin({ data }: { data: View }) {
   const { toast } = useToast();
   const initial = () => ({
     name: ladder.name ?? "", description: ladder.description ?? "", location: ladder.location ?? "", startTime: ladder.startTime ?? "",
-    courts: String(ladder.courts), gamePoints: String(ladder.gamePoints),
+    courts: String(ladder.courts), gamePoints: String(ladder.gamePoints), maxPlayers: ladder.maxPlayers == null ? "" : String(ladder.maxPlayers),
   });
   const [form, setForm] = useState(initial);
   useEffect(() => { setForm(initial()); }, [ladder.id]);
@@ -590,8 +622,13 @@ function SettingsAdmin({ data }: { data: View }) {
             <div><Label className="text-xs">Location</Label><Input className="mt-1" value={form.location} onChange={set("location")} /></div>
             <div><Label className="text-xs">Courts available</Label><Input type="number" min="1" className="mt-1" value={form.courts} onChange={set("courts")} /></div>
             <div><Label className="text-xs">Games to</Label><Input type="number" min="1" className="mt-1" value={form.gamePoints} onChange={set("gamePoints")} /></div>
+            <div className="col-span-2">
+              <Label className="text-xs">Maximum {ladder.partnerMode === "fixed" ? "pairs" : "players"}</Label>
+              <Input type="number" min="2" className="mt-1" value={form.maxPlayers} onChange={set("maxPlayers")} placeholder="No limit" data-testid="input-weekly-max-edit" />
+              <p className="text-xs text-muted-foreground mt-1">Leave empty for no limit. When full, people join a waiting list. Raising the number moves the first ones in. Lowering it never removes anyone already in.</p>
+            </div>
           </div>
-          <Button onClick={() => patch({ ...form, courts: Number(form.courts), gamePoints: Number(form.gamePoints) }, "Saved")} disabled={!form.name.trim()} data-testid="btn-save-weekly">Save</Button>
+          <Button onClick={() => patch({ ...form, courts: Number(form.courts), gamePoints: Number(form.gamePoints), maxPlayers: form.maxPlayers.trim() === "" ? null : Number(form.maxPlayers) }, "Saved")} disabled={!form.name.trim()} data-testid="btn-save-weekly">Save</Button>
         </CardContent>
       </Card>
 

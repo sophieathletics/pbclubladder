@@ -10,6 +10,7 @@ import {
   computeStandings, pickByes, planUpDownRound, nextUpDownOrder, planMixerRound, buildPairHistory,
   type PartnerMode,
 } from "../lib/sessionEngine";
+import { sendWeeklySpotOpenedEmail } from "../lib/email";
 
 const router: IRouter = Router();
 
@@ -54,10 +55,40 @@ async function loadManagedSession(req: Request, res: Response) {
   return ladder ? { session, ladder } : null;
 }
 
+// Entries that hold a spot. The waiting list is kept apart and takes no part in sessions or standings.
 const activeEntries = (ladderId: string) =>
   db.select().from(sessionLadderEntriesTable)
-    .where(and(eq(sessionLadderEntriesTable.ladderId, ladderId), isNull(sessionLadderEntriesTable.withdrawnAt)))
+    .where(and(eq(sessionLadderEntriesTable.ladderId, ladderId), isNull(sessionLadderEntriesTable.withdrawnAt), eq(sessionLadderEntriesTable.waitlisted, false)))
     .orderBy(asc(sessionLadderEntriesTable.seed), asc(sessionLadderEntriesTable.createdAt));
+
+const waitingEntries = (ladderId: string) =>
+  db.select().from(sessionLadderEntriesTable)
+    .where(and(eq(sessionLadderEntriesTable.ladderId, ladderId), isNull(sessionLadderEntriesTable.withdrawnAt), eq(sessionLadderEntriesTable.waitlisted, true)))
+    .orderBy(asc(sessionLadderEntriesTable.createdAt));
+
+// Full when the cap is reached. People already waiting keep their turn: newcomers queue behind them.
+const isFull = (ladder: Ladder, activeCount: number, waitingCount: number) =>
+  ladder.maxPlayers != null && (activeCount >= ladder.maxPlayers || waitingCount > 0);
+
+// Moves people in from the waiting list while there are free spots, first come first served, and tells them.
+async function fillFromWaitlist(ladder: Ladder): Promise<void> {
+  if (ladder.maxPlayers == null) {
+    // No cap any more: everyone waiting gets in.
+    ladder = { ...ladder, maxPlayers: Number.MAX_SAFE_INTEGER };
+  }
+  const entries = await activeEntries(ladder.id);
+  const waiting = await waitingEntries(ladder.id);
+  let seed = entries.reduce((m, e) => Math.max(m, e.seed), 0);
+  const free = Math.max(0, ladder.maxPlayers! - entries.length);
+  for (const w of waiting.slice(0, free)) {
+    await db.update(sessionLadderEntriesTable).set({ waitlisted: false, seed: ++seed }).where(eq(sessionLadderEntriesTable.id, w.id));
+    const ids = [w.player1Id, w.player2Id].filter((v): v is string => !!v);
+    if (ids.length === 0) continue;
+    const players = await db.select({ email: playersTable.email }).from(playersTable).where(inArray(playersTable.id, ids));
+    const [club] = await db.select({ name: clubsTable.name }).from(clubsTable).where(eq(clubsTable.id, ladder.clubId)).limit(1);
+    for (const p of players) sendWeeklySpotOpenedEmail(p.email, { ladderId: ladder.id, ladderName: ladder.name, clubName: club?.name }).catch(() => {});
+  }
+}
 
 // A sub's results do not count for the entry they replaced that night.
 function excludedResults(sessions: { id: string; attendance: SessionAttendance }[]): Set<string> {
@@ -93,10 +124,11 @@ router.get("/session-ladders", async (req, res): Promise<void> => {
   const visible = ladders.filter((l) => manages || l.isActive);
   const out = await Promise.all(visible.map(async (l) => {
     const [entryCount] = await db.select({ count: sql<number>`count(*)::int` }).from(sessionLadderEntriesTable)
-      .where(and(eq(sessionLadderEntriesTable.ladderId, l.id), isNull(sessionLadderEntriesTable.withdrawnAt)));
+      .where(and(eq(sessionLadderEntriesTable.ladderId, l.id), isNull(sessionLadderEntriesTable.withdrawnAt), eq(sessionLadderEntriesTable.waitlisted, false)));
+    const waitingCount = (await waitingEntries(l.id)).length;
     const sessions = await db.select({ date: ladderSessionsTable.date, status: ladderSessionsTable.status })
       .from(ladderSessionsTable).where(eq(ladderSessionsTable.ladderId, l.id)).orderBy(asc(ladderSessionsTable.sessionNumber));
-    return { ...l, entryCount: entryCount?.count ?? 0, sessions };
+    return { ...l, entryCount: entryCount?.count ?? 0, waitingCount, full: isFull(l, entryCount?.count ?? 0, waitingCount), sessions };
   }));
   res.json(out);
 });
@@ -119,12 +151,17 @@ router.get("/session-ladders/:id", async (req, res): Promise<void> => {
         .where(inArray(sessionRoundsTable.sessionId, sessions.map((s) => s.id))).orderBy(asc(sessionRoundsTable.roundNumber))
     : [];
   const myEntry = player ? entries.find((e) => e.player1Id === player.id || e.player2Id === player.id) : undefined;
+  const waiting = await waitingEntries(ladder.id);
+  const myWaiting = player ? waiting.findIndex((e) => e.player1Id === player.id || e.player2Id === player.id) : -1;
 
   res.json({
     ladder,
     club: club ? { slug: club.slug, name: club.name } : null,
     canManage,
     myEntryId: myEntry?.id ?? null,
+    full: isFull(ladder, entries.length, waiting.length),
+    waitlist: waiting.map((e) => ({ id: e.id, name: e.name })),
+    myWaitlistPosition: myWaiting >= 0 ? myWaiting + 1 : null,
     // Emails and account links stay private; only names are public.
     entries: entries.map((e) => ({ id: e.id, name: e.name, seed: e.seed, hasAccount: !!(e.player1Id || e.player2Id) })),
     standings,
@@ -146,7 +183,8 @@ router.post("/session-ladders/:id/join", requireAuth, async (req, res): Promise<
   if (!ladder) return;
   if (!ladder.isActive || !ladder.signupOpen) { res.status(409).json({ error: "Sign-up is closed for this ladder" }); return; }
   const entries = await activeEntries(ladder.id);
-  if (entries.some((e) => e.player1Id === player.id || e.player2Id === player.id)) {
+  const waiting = await waitingEntries(ladder.id);
+  if ([...entries, ...waiting].some((e) => e.player1Id === player.id || e.player2Id === player.id)) {
     res.status(409).json({ error: "You are already signed up" });
     return;
   }
@@ -156,18 +194,24 @@ router.post("/session-ladders/:id/join", requireAuth, async (req, res): Promise<
     if (!partnerName) { res.status(400).json({ error: "Enter your partner's name" }); return; }
     name = `${player.fullName} & ${partnerName}`;
   }
-  const seed = entries.reduce((m, e) => Math.max(m, e.seed), 0) + 1;
+  const waitlisted = isFull(ladder, entries.length, waiting.length);
+  const seed = waitlisted ? 0 : entries.reduce((m, e) => Math.max(m, e.seed), 0) + 1;
   const [entry] = await db.insert(sessionLadderEntriesTable)
-    .values({ ladderId: ladder.id, name, player1Id: player.id, seed }).returning();
-  res.status(201).json({ id: entry.id });
+    .values({ ladderId: ladder.id, name, player1Id: player.id, seed, waitlisted }).returning();
+  res.status(201).json({ id: entry.id, waitlisted, waitlistPosition: waitlisted ? waiting.length + 1 : null });
 });
 
 router.post("/session-ladders/:id/leave", requireAuth, async (req, res): Promise<void> => {
   const player: Player = (req as any).player;
-  const entries = await activeEntries(param(req, "id"));
-  const mine = entries.find((e) => e.player1Id === player.id);
+  const ladder = await loadLadder(param(req, "id"), res);
+  if (!ladder) return;
+  const mine = [...await activeEntries(ladder.id), ...await waitingEntries(ladder.id)].find((e) => e.player1Id === player.id);
   if (!mine) { res.status(404).json({ error: "You are not signed up" }); return; }
-  await db.update(sessionLadderEntriesTable).set({ withdrawnAt: new Date() }).where(eq(sessionLadderEntriesTable.id, mine.id));
+  if (mine.waitlisted) await db.delete(sessionLadderEntriesTable).where(eq(sessionLadderEntriesTable.id, mine.id));
+  else {
+    await db.update(sessionLadderEntriesTable).set({ withdrawnAt: new Date() }).where(eq(sessionLadderEntriesTable.id, mine.id));
+    await fillFromWaitlist(ladder);
+  }
   res.json({ success: true });
 });
 
@@ -196,6 +240,14 @@ function ladderFields(body: any, partial: boolean): { error?: string; values: Pa
     const n = Number(body[key]);
     if (!Number.isInteger(n) || n < min || n > max) return { error: `${key} must be a whole number between ${min} and ${max}`, values };
     values[key] = n;
+  }
+  if (body.maxPlayers !== undefined) {
+    if (body.maxPlayers === null || body.maxPlayers === "") values.maxPlayers = null;
+    else {
+      const n = Number(body.maxPlayers);
+      if (!Number.isInteger(n) || n < 2 || n > 500) return { error: "The maximum must be a whole number between 2 and 500, or empty for no limit", values };
+      values.maxPlayers = n;
+    }
   }
   if (body.signupOpen !== undefined) values.signupOpen = !!body.signupOpen;
   if (body.isActive !== undefined) values.isActive = !!body.isActive;
@@ -241,6 +293,8 @@ router.patch("/session-ladders/:id", requireAuth, async (req, res): Promise<void
   }
   if (Object.keys(values).length === 0) { res.json(ladder); return; }
   const [updated] = await db.update(sessionLaddersTable).set(values).where(eq(sessionLaddersTable.id, ladder.id)).returning();
+  // A higher (or removed) maximum lets people in from the waiting list.
+  if (values.maxPlayers !== undefined) await fillFromWaitlist(updated);
   res.json(updated);
 });
 
@@ -280,6 +334,13 @@ router.post("/session-ladders/:id/entries", requireAuth, async (req, res): Promi
   const name = clean(req.body?.name);
   if (!name) { res.status(400).json({ error: "Name is required" }); return; }
   const entries = await activeEntries(ladder.id);
+  const waiting = await waitingEntries(ladder.id);
+  if (isFull(ladder, entries.length, waiting.length)) {
+    res.status(409).json({ error: waiting.length > 0 && entries.length < ladder.maxPlayers!
+      ? "People are on the waiting list for this ladder. Raise the maximum in Settings to add someone directly."
+      : `This ladder is full (${ladder.maxPlayers}). Raise the maximum in Settings to add someone.` });
+    return;
+  }
 
   // Optional emails link the entry to existing accounts so those players can enter scores.
   const linked: (string | null)[] = [];
@@ -288,7 +349,7 @@ router.post("/session-ladders/:id/entries", requireAuth, async (req, res): Promi
     if (!email) { linked.push(null); continue; }
     const [p] = await db.select({ id: playersTable.id }).from(playersTable).where(eq(playersTable.email, email)).limit(1);
     if (!p) { res.status(400).json({ error: `No account found for ${email}. Leave the email empty or ask them to register first.` }); return; }
-    if (linked.includes(p.id) || entries.some((e) => e.player1Id === p.id || e.player2Id === p.id)) {
+    if (linked.includes(p.id) || [...entries, ...waiting].some((e) => e.player1Id === p.id || e.player2Id === p.id)) {
       res.status(409).json({ error: `${email} is already entered in this ladder` });
       return;
     }
@@ -332,6 +393,7 @@ router.delete("/session-ladders/:id/entries/:entryId", requireAuth, async (req, 
   // Keep entries that have played so past games still show a name.
   if ((played?.count ?? 0) > 0) await db.update(sessionLadderEntriesTable).set({ withdrawnAt: new Date() }).where(where);
   else await db.delete(sessionLadderEntriesTable).where(where);
+  await fillFromWaitlist(ladder);
   res.json({ success: true });
 });
 

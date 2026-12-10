@@ -809,3 +809,18 @@ export async function sendMlpTeamRemovedEmail(to: string[], i: {
   }
 }
 
+// Weekly ladder: a spot opened and this player moved in from the waiting list.
+export async function sendWeeklySpotOpenedEmail(to: string, i: { ladderId: string; ladderName: string; clubName?: string }): Promise<void> {
+  await sendEmail({
+    fromName: i.clubName,
+    to,
+    subject: `A spot opened: you are in ${i.ladderName}`,
+    html: baseTemplate(
+      `<h2 style="margin:0 0 12px;font-size:20px">A spot opened: you are in</h2>
+       <p>A spot opened in <strong>${escapeHtml(i.ladderName)}</strong>${i.clubName ? ` at ${escapeHtml(i.clubName)}` : ""}, and you were first on the waiting list. You now have the spot.</p>
+       <p>If you can no longer play, please leave the ladder on its page so the next person can have your spot.</p>`,
+      "Open the ladder", `${APP_URL}/weekly/${i.ladderId}`,
+    ),
+  });
+}
+

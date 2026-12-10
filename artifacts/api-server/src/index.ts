@@ -26,6 +26,8 @@ async function ensureSchema(): Promise<void> {
     await pool.query(`ALTER TABLE IF EXISTS mlp_ties ADD COLUMN IF NOT EXISTS forfeit_by uuid`);
     await pool.query(`ALTER TABLE IF EXISTS mlp_teams ADD COLUMN IF NOT EXISTS paid boolean NOT NULL DEFAULT false`);
     await pool.query(`ALTER TABLE IF EXISTS mlp_teams ADD COLUMN IF NOT EXISTS waitlisted boolean NOT NULL DEFAULT false`);
+    await pool.query(`ALTER TABLE IF EXISTS session_ladders ADD COLUMN IF NOT EXISTS max_players integer`);
+    await pool.query(`ALTER TABLE IF EXISTS session_ladder_entries ADD COLUMN IF NOT EXISTS waitlisted boolean NOT NULL DEFAULT false`);
     // Players looking for a team. Only created once the MLP tables themselves exist.
     const { rows } = await pool.query(`SELECT to_regclass('public.mlp_teams') IS NOT NULL AS ready`);
     if (rows[0]?.ready) {

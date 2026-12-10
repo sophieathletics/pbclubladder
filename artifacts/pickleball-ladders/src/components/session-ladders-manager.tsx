@@ -16,7 +16,7 @@ import { SkipDatesInput } from "@/components/skip-dates-input";
 
 const emptyForm = {
   name: "", location: "", startTime: "", partnerMode: "rotating", courtMode: "updown",
-  courts: "4", gamePoints: "11", firstDate: "", weeks: "1",
+  courts: "4", gamePoints: "11", firstDate: "", weeks: "1", maxPlayers: "",
 };
 
 export function SessionLaddersManager({ clubId, clubSlug }: { clubId: string; clubSlug: string }) {
@@ -41,6 +41,7 @@ export function SessionLaddersManager({ clubId, clubSlug }: { clubId: string; cl
         clubId, name: form.name, location: form.location, startTime: form.startTime,
         partnerMode: form.partnerMode, courtMode: form.courtMode,
         courts: Number(form.courts), gamePoints: Number(form.gamePoints), dates,
+        maxPlayers: form.maxPlayers.trim() === "" ? null : Number(form.maxPlayers),
       }),
     }),
     onSuccess: () => {
@@ -70,7 +71,7 @@ export function SessionLaddersManager({ clubId, clubSlug }: { clubId: string; cl
                     {!l.isActive && <Badge variant="secondary" className="text-xs">Inactive</Badge>}
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    {l.entryCount} {l.partnerMode === "fixed" ? "pairs" : "players"} · {l.sessions.length} {l.sessions.length === 1 ? "session" : "sessions"}
+                    {l.maxPlayers ? `${l.entryCount} of ${l.maxPlayers}` : l.entryCount} {l.partnerMode === "fixed" ? "pairs" : "players"}{l.waitingCount > 0 ? ` (+${l.waitingCount} waiting)` : ""} · {l.sessions.length} {l.sessions.length === 1 ? "session" : "sessions"}
                     {l.sessions[0] && ` · starts ${formatSessionDate(l.sessions[0].date)}`}
                   </p>
                 </div>
@@ -137,6 +138,15 @@ export function SessionLaddersManager({ clubId, clubSlug }: { clubId: string; cl
             <div>
               <Label className="text-xs">Games to</Label>
               <Input type="number" min="1" max="99" className="mt-1" value={form.gamePoints} onChange={(e) => set("gamePoints")(e.target.value)} />
+            </div>
+            <div className="sm:col-span-2">
+              <Label className="text-xs">Maximum {form.partnerMode === "fixed" ? "pairs" : "players"} <span className="font-normal text-muted-foreground">(optional)</span></Label>
+              <Input type="number" min="2" max="500" className="mt-1" value={form.maxPlayers} onChange={(e) => set("maxPlayers")(e.target.value)}
+                placeholder="No limit" data-testid="input-weekly-max" />
+              <p className="text-xs text-muted-foreground mt-1">
+                {Number(form.courts) > 0 && `${form.courts} ${Number(form.courts) === 1 ? "court holds" : "courts hold"} ${Number(form.courts) * (form.partnerMode === "fixed" ? 2 : 4)} ${form.partnerMode === "fixed" ? "pairs" : "players"} at a time. `}
+                Once the maximum is reached, people join a waiting list and move in automatically when a spot opens. Anyone above what the courts hold sits out a round in turn.
+              </p>
             </div>
           </div>
           {weeks > 1 && <SkipDatesInput value={skipDates} onChange={setSkipDates} />}

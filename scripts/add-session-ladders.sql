@@ -59,3 +59,7 @@ CREATE TABLE IF NOT EXISTS session_games (
     score_b integer,
     updated_at timestamp with time zone NOT NULL DEFAULT now()
 );
+
+-- Player cap and waiting list for weekly ladders (safe to run more than once).
+ALTER TABLE IF EXISTS session_ladders ADD COLUMN IF NOT EXISTS max_players integer;
+ALTER TABLE IF EXISTS session_ladder_entries ADD COLUMN IF NOT EXISTS waitlisted boolean NOT NULL DEFAULT false;

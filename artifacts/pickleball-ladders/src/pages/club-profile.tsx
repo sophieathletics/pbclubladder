@@ -229,7 +229,7 @@ export default function ClubProfile() {
                         <Badge variant="outline" className="text-[10px]">{COURT_LABEL[l.courtMode]}</Badge>
                       </div>
                       <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1.5 text-xs text-muted-foreground">
-                        <span className="flex items-center gap-1"><Users className="w-3.5 h-3.5" />{l.entryCount} {l.partnerMode === "fixed" ? "pairs" : "players"}</span>
+                        <span className="flex items-center gap-1"><Users className="w-3.5 h-3.5" />{l.maxPlayers ? `${l.entryCount} of ${l.maxPlayers}` : l.entryCount} {l.partnerMode === "fixed" ? "pairs" : "players"}{l.full ? " · Full" : ""}</span>
                         {l.sessions.length > 0 && (
                           <span className="flex items-center gap-1">
                             <Calendar className="w-3.5 h-3.5" />
@@ -241,7 +241,7 @@ export default function ClubProfile() {
                     </div>
                     <Button asChild variant={l.signupOpen ? "default" : "outline"} size="sm" className="shrink-0" data-testid={`btn-event-weekly-${l.id}`}>
                       <Link href={`/weekly/${l.id}`}>
-                        {l.signupOpen ? "Sign up" : "View"} <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                        {l.signupOpen ? (l.full ? "Join the waiting list" : "Sign up") : "View"} <ArrowRight className="w-3.5 h-3.5 ml-1" />
                       </Link>
                     </Button>
                   </CardContent>

@@ -92,7 +92,9 @@ function MyEventsContent() {
             {weekly.map((w) => (
               <EventCard key={`w-${w.id}`} kind="Weekly ladder" name={w.name} club={w.club} highlight={!!w.live}
                 actions={<Button asChild size="sm"><Link href={`/weekly/${w.id}`}>{w.live ? "Courts & scores" : "Open"} <ArrowRight className="w-3.5 h-3.5 ml-1" /></Link></Button>}>
-                {w.live ? (
+                {w.waitlisted ? (
+                  <p className="text-amber-700">You are on the waiting list. You move in automatically, and get an email, when a spot opens.</p>
+                ) : w.live ? (
                   <div className="rounded-lg bg-primary text-primary-foreground px-4 py-3">
                     <p className="text-xs uppercase tracking-wide opacity-80">Live now{w.live.roundNumber ? ` · Round ${w.live.roundNumber}` : ""}</p>
                     <p className="text-lg font-bold">

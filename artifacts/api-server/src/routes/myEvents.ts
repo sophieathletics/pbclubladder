@@ -73,7 +73,7 @@ router.get("/my-events", requireAuth, async (req, res): Promise<void> => {
     }
     return {
       id: ladder.id, name: ladder.name, club: { name: club.name, slug: club.slug },
-      entryName: entry.name, partnerMode: ladder.partnerMode, startTime: ladder.startTime, location: ladder.location,
+      entryName: entry.name, waitlisted: entry.waitlisted, partnerMode: ladder.partnerMode, startTime: ladder.startTime, location: ladder.location,
       sessionCount: sessions.length, sessionsDone: sessions.filter((s) => s.status === "done").length,
       live: live ? { date: live.date, roundNumber, court, sittingOut } : null,
       nextDate: next?.date ?? null,

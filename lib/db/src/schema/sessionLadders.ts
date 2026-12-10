@@ -13,6 +13,8 @@ export const sessionLaddersTable = pgTable("session_ladders", {
   partnerMode: text("partner_mode").notNull().default("rotating"), // rotating | fixed
   courtMode: text("court_mode").notNull().default("updown"), // updown | mixer
   courts: integer("courts").notNull().default(4),
+  // Most players (or pairs, for fixed partners) who can hold a spot. Empty = no limit.
+  maxPlayers: integer("max_players"),
   gamePoints: integer("game_points").notNull().default(11),
   signupOpen: boolean("signup_open").notNull().default(true),
   isActive: boolean("is_active").notNull().default(true),
@@ -27,6 +29,8 @@ export const sessionLadderEntriesTable = pgTable("session_ladder_entries", {
   player1Id: uuid("player1_id").references(() => playersTable.id, { onDelete: "set null" }),
   player2Id: uuid("player2_id").references(() => playersTable.id, { onDelete: "set null" }),
   seed: integer("seed").notNull().default(0),
+  // On the waiting list: holds no spot and plays no games until promoted.
+  waitlisted: boolean("waitlisted").notNull().default(false),
   withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
