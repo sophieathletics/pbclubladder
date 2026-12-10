@@ -46,3 +46,11 @@ ALTER TABLE mlp_events ADD COLUMN IF NOT EXISTS skip_dates jsonb NOT NULL DEFAUL
 
 -- Team sign-up on the site (the server also adds this column by itself when it starts).
 ALTER TABLE mlp_events ADD COLUMN IF NOT EXISTS signup_open boolean NOT NULL DEFAULT false;
+
+-- Team withdrawals and forfeits (the server also adds these columns by itself when it starts).
+ALTER TABLE mlp_teams ADD COLUMN IF NOT EXISTS withdrawn_at timestamptz;
+ALTER TABLE mlp_ties ADD COLUMN IF NOT EXISTS forfeit_by uuid;
+
+-- Paid tick and waiting list (the server also adds these columns by itself when it starts).
+ALTER TABLE mlp_teams ADD COLUMN IF NOT EXISTS paid boolean NOT NULL DEFAULT false;
+ALTER TABLE mlp_teams ADD COLUMN IF NOT EXISTS waitlisted boolean NOT NULL DEFAULT false;

@@ -107,7 +107,7 @@ router.get("/my-events", requireAuth, async (req, res): Promise<void> => {
       id: event.id, name: event.name, club: { name: club.name, slug: club.slug },
       teamName: team.name, isCaptain: team.captainEmail === email,
       startTime: event.startTime, location: event.location, firstDate: event.firstDate,
-      scheduled: ties.length > 0,
+      scheduled: ties.length > 0, waitlisted: team.waitlisted, withdrawn: !!team.withdrawnAt,
       won: regular.filter((t) => t.winnerId === team.id).length, lost: regular.filter((t) => t.winnerId !== team.id).length,
       next: next ? { opponent, date: next.date, stage: next.stage, week: next.round } : null,
     };

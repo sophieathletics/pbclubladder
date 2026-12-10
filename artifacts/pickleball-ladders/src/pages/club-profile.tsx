@@ -198,9 +198,9 @@ export default function ClubProfile() {
                       )}
                     </div>
                   </div>
-                  {e.signupOpen && e.weekCount === 0 && !(e.maxTeams && e.teamCount >= e.maxTeams) ? (
+                  {e.signupOpen && e.weekCount === 0 ? (
                     <Button asChild size="sm" className="shrink-0" data-testid={`btn-event-mlp-${e.id}`}>
-                      <Link href={`/mlp/${e.id}`}>Sign up a team <ArrowRight className="w-3.5 h-3.5 ml-1" /></Link>
+                      <Link href={`/mlp/${e.id}`}>{e.maxTeams && e.teamCount >= e.maxTeams ? "Join the waiting list" : "Sign up a team"} <ArrowRight className="w-3.5 h-3.5 ml-1" /></Link>
                     </Button>
                   ) : (
                     <Button asChild variant="outline" size="sm" className="shrink-0" data-testid={`btn-event-mlp-${e.id}`}>

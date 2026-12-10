@@ -86,15 +86,25 @@ export interface TeamStanding {
   pointsFor: number; pointsAgainst: number;
 }
 
+export const FORFEIT_GAMES = REGULAR_GAMES.length;
+
 // Ranking: ties won, then games won, then points won. `teamIds` order breaks any remaining tie.
+// A forfeit counts as a match won 4 games to 0, with no points for either team.
 export function computeTeamStandings(
   teamIds: string[],
-  ties: { teamAId: string; teamBId: string; scores: Scores }[],
+  ties: { teamAId: string; teamBId: string; scores: Scores; forfeitBy?: string | null }[],
 ): TeamStanding[] {
   const map = new Map<string, TeamStanding>(teamIds.map((id) => [id, {
     teamId: id, played: 0, tiesWon: 0, tiesLost: 0, gamesWon: 0, gamesLost: 0, pointsFor: 0, pointsAgainst: 0,
   }]));
   for (const t of ties) {
+    if (t.forfeitBy) {
+      const w = map.get(t.forfeitBy === t.teamAId ? t.teamBId : t.teamAId), l = map.get(t.forfeitBy);
+      if (!w || !l) continue;
+      w.played++; l.played++; w.tiesWon++; l.tiesLost++;
+      w.gamesWon += FORFEIT_GAMES; l.gamesLost += FORFEIT_GAMES;
+      continue;
+    }
     const r = tieResult(t.scores);
     if (!r.complete) continue;
     const a = map.get(t.teamAId), b = map.get(t.teamBId);

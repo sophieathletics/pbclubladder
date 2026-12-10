@@ -1,6 +1,10 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { db, clubsTable, playersTable, mlpEventsTable, mlpTeamsTable, mlpTiesTable, type MlpPlayer } from "@workspace/db";
+import { db, clubsTable, clubMembersTable, playersTable, mlpEventsTable, mlpTeamsTable, mlpTiesTable, type MlpPlayer } from "@workspace/db";
 import { eq, and, asc, desc, inArray, ne, sql } from "drizzle-orm";
+import {
+  sendMlpSignupConfirmationEmail, sendMlpSignupAdminEmail, sendMlpTeamLeftAdminEmail,
+  sendMlpSpotOpenedEmail, sendMlpSpotFilledAdminEmail,
+} from "../lib/email";
 import { requireAuth, isClubAdmin, parseToken } from "../lib/auth";
 import {
   tieResult, cleanScores, seasonSchedule, computeTeamStandings,
@@ -11,6 +15,7 @@ const router: IRouter = Router();
 
 type Event = typeof mlpEventsTable.$inferSelect;
 type Tie = typeof mlpTiesTable.$inferSelect;
+type Team = typeof mlpTeamsTable.$inferSelect;
 type Player = typeof playersTable.$inferSelect;
 
 const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -51,8 +56,14 @@ async function loadManagedEvent(req: Request, res: Response, id: string): Promis
   return event;
 }
 
+// Teams that hold a spot in the league. Teams on the waiting list are kept apart.
 const eventTeams = (eventId: string) =>
-  db.select().from(mlpTeamsTable).where(eq(mlpTeamsTable.eventId, eventId)).orderBy(asc(mlpTeamsTable.createdAt));
+  db.select().from(mlpTeamsTable).where(and(eq(mlpTeamsTable.eventId, eventId), eq(mlpTeamsTable.waitlisted, false))).orderBy(asc(mlpTeamsTable.createdAt));
+const waitingTeams = (eventId: string) =>
+  db.select().from(mlpTeamsTable).where(and(eq(mlpTeamsTable.eventId, eventId), eq(mlpTeamsTable.waitlisted, true))).orderBy(asc(mlpTeamsTable.createdAt));
+const spotCount = async (eventId: string) =>
+  (await db.select({ count: sql<number>`count(*)::int` }).from(mlpTeamsTable)
+    .where(and(eq(mlpTeamsTable.eventId, eventId), eq(mlpTeamsTable.waitlisted, false))))[0]?.count ?? 0;
 const eventTies = (eventId: string) =>
   db.select().from(mlpTiesTable).where(eq(mlpTiesTable.eventId, eventId)).orderBy(asc(mlpTiesTable.round), asc(mlpTiesTable.updatedAt));
 
@@ -100,19 +111,65 @@ function skipDatesInput(v: unknown): string[] | undefined {
   return Array.from(new Set(v as string[])).sort();
 }
 
+// MLP format: two women's and two men's spots are needed to play a match.
+const MIN_WOMEN = 2, MIN_MEN = 2;
+function rosterProblem(players: MlpPlayer[]): string | null {
+  const women = players.filter((p) => p.gender === "F").length, men = players.length - women;
+  if (women >= MIN_WOMEN && men >= MIN_MEN) return null;
+  const n = (c: number, one: string, many: string) => `${c} ${c === 1 ? one : many}`;
+  return `A team needs at least ${MIN_WOMEN} women and ${MIN_MEN} men. This one has ${n(women, "woman", "women")} and ${n(men, "man", "men")}.`;
+}
+
+// Regular-season table: teams still in the league first (ranked), withdrawn teams after them.
+function seasonStandings(teams: Team[], ties: Tie[]) {
+  const gone = new Set(teams.filter((t) => t.withdrawnAt).map((t) => t.id));
+  const all = computeTeamStandings(teams.map((t) => t.id), ties.filter((t) => t.stage === "regular"))
+    .map((s) => ({ ...s, withdrawn: gone.has(s.teamId) }));
+  return [...all.filter((s) => !s.withdrawn), ...all.filter((s) => s.withdrawn)];
+}
+const rankedActive = (teams: Team[], ties: Tie[]) => seasonStandings(teams, ties).filter((s) => !s.withdrawn).map((s) => s.teamId);
+
 async function rankedTeamIds(eventId: string, ties: Tie[]): Promise<string[]> {
-  const teams = await eventTeams(eventId);
-  return computeTeamStandings(teams.map((t) => t.id), ties.filter((t) => t.stage === "regular")).map((s) => s.teamId);
+  return rankedActive(await eventTeams(eventId), ties);
+}
+
+// Every undecided match of a withdrawn team becomes a forfeit. Returns true when something changed.
+async function forfeitWithdrawn(eventId: string): Promise<boolean> {
+  const gone = new Set((await eventTeams(eventId)).filter((t) => t.withdrawnAt).map((t) => t.id));
+  if (gone.size === 0) return false;
+  const open = (await eventTies(eventId)).filter((t) => !t.winnerId && (gone.has(t.teamAId) || gone.has(t.teamBId)));
+  for (const t of open) {
+    const forfeitBy = gone.has(t.teamAId) ? t.teamAId : t.teamBId;
+    await db.update(mlpTiesTable)
+      .set({ scores: {}, forfeitBy, winnerId: forfeitBy === t.teamAId ? t.teamBId : t.teamAId, updatedAt: new Date() })
+      .where(eq(mlpTiesTable.id, t.id));
+  }
+  return open.length > 0;
+}
+
+async function clubAdminEmails(clubId: string): Promise<string[]> {
+  const rows = await db.select({ email: playersTable.email }).from(clubMembersTable)
+    .innerJoin(playersTable, eq(clubMembersTable.playerId, playersTable.id))
+    .where(and(eq(clubMembersTable.clubId, clubId), eq(clubMembersTable.role, "admin")));
+  return rows.map((r) => r.email).filter(Boolean);
 }
 
 // Keeps the second matches of championship day in step with the results of the first ones.
 async function syncPlayoffs(eventId: string): Promise<void> {
+  // A withdrawn team forfeits the second match too, which can in turn decide a later one.
+  for (let pass = 0; pass < 4; pass++) {
+    await syncPlayoffsOnce(eventId);
+    if (!(await forfeitWithdrawn(eventId))) return;
+  }
+}
+
+async function syncPlayoffsOnce(eventId: string): Promise<void> {
   const ties = await eventTies(eventId);
   const playoff = ties.filter((t) => t.stage !== "regular");
   if (playoff.length === 0) return;
   const { wanted, waiting } = championshipFollowUps(await rankedTeamIds(eventId, ties), playoff);
 
-  const untouched = playoff.filter((t) => waiting.includes(t.stage) && Object.keys(t.scores ?? {}).length === 0).map((t) => t.id);
+  const untouched = playoff.filter((t) => waiting.includes(t.stage) && (t.forfeitBy || Object.keys(t.scores ?? {}).length === 0)).map((t) => t.id);
   if (untouched.length > 0) await db.delete(mlpTiesTable).where(inArray(mlpTiesTable.id, untouched));
 
   for (const w of wanted) {
@@ -121,7 +178,7 @@ async function syncPlayoffs(eventId: string): Promise<void> {
       await db.insert(mlpTiesTable).values({ eventId, date: playoff[0].date, ...w });
     } else if (existing.teamAId !== w.teamAId || existing.teamBId !== w.teamBId) {
       await db.update(mlpTiesTable)
-        .set({ teamAId: w.teamAId, teamBId: w.teamBId, scores: {}, winnerId: null, updatedAt: new Date() })
+        .set({ teamAId: w.teamAId, teamBId: w.teamBId, scores: {}, winnerId: null, forfeitBy: null, updatedAt: new Date() })
         .where(eq(mlpTiesTable.id, existing.id));
     }
   }
@@ -141,7 +198,7 @@ router.get("/mlp-events", async (req, res): Promise<void> => {
   const events = await db.select().from(mlpEventsTable)
     .where(eq(mlpEventsTable.clubId, club.id)).orderBy(desc(mlpEventsTable.createdAt));
   const out = await Promise.all(events.filter((e) => manages || e.isActive).map(async (e) => {
-    const [teamCount] = await db.select({ count: sql<number>`count(*)::int` }).from(mlpTeamsTable).where(eq(mlpTeamsTable.eventId, e.id));
+    const teamCount = { count: await spotCount(e.id) };
     const [weeks] = await db.select({ count: sql<number>`count(distinct ${mlpTiesTable.round})::int` }).from(mlpTiesTable)
       .where(and(eq(mlpTiesTable.eventId, e.id), eq(mlpTiesTable.stage, "regular")));
     return { ...e, teamCount: teamCount?.count ?? 0, weekCount: weeks?.count ?? 0 };
@@ -161,30 +218,34 @@ router.get("/mlp-events/:id", async (req, res): Promise<void> => {
     return;
   }
   const teams = await eventTeams(event.id);
+  const waiting = await waitingTeams(event.id);
   const ties = await eventTies(event.id);
   const regular = ties.filter((t) => t.stage === "regular");
   const myEmail = player?.email.toLowerCase();
+  const isMine = (t: Team) => !!myEmail && t.captainEmail === myEmail;
+  const teamView = (t: Team) => ({
+    id: t.id, name: t.name, captainName: t.captainName, withdrawn: !!t.withdrawnAt,
+    players: teamPlayers(t).map((p) => (canManage ? p : { ...p, email: null })),
+    // Only the club and the team's own captain see whether it is paid or short of players.
+    ...(canManage || isMine(t) ? { paid: t.paid, rosterProblem: rosterProblem(teamPlayers(t)) } : {}),
+    ...(canManage ? { captainEmail: t.captainEmail } : {}),
+  });
 
   res.json({
     event,
     club: club ? { slug: club.slug, name: club.name } : null,
     canManage,
-    myTeamIds: myEmail ? teams.filter((t) => t.captainEmail === myEmail).map((t) => t.id) : [],
+    myTeamIds: teams.filter(isMine).map((t) => t.id),
     // Teams I play for (captain included), matched on the email the club entered for me.
     myMemberTeamIds: myEmail ? teams.filter((t) => teamPlayers(t).some((p) => p.email === myEmail)).map((t) => t.id) : [],
     // Emails stay private; only club admins see them.
-    teams: teams.map((t) => ({
-      id: t.id, name: t.name, captainName: t.captainName,
-      players: teamPlayers(t).map((p) => (canManage ? p : { ...p, email: null })),
-      ...(canManage ? { captainEmail: t.captainEmail } : {}),
-    })),
+    teams: teams.map(teamView),
+    waitlist: waiting.map(teamView),
+    myWaitlistTeamIds: waiting.filter(isMine).map((t) => t.id),
     ties: ties.map((t) => ({ ...t, result: tieResult(t.scores ?? {}) })),
-    standings: computeTeamStandings(teams.map((t) => t.id), regular),
+    standings: seasonStandings(teams, ties),
     regularComplete: regular.length > 0 && regular.every((t) => t.winnerId),
-    placings: finalPlacings(
-      computeTeamStandings(teams.map((t) => t.id), regular).map((s) => s.teamId),
-      ties.filter((t) => t.stage !== "regular"),
-    ),
+    placings: finalPlacings(rankedActive(teams, ties), ties.filter((t) => t.stage !== "regular")),
   });
 });
 
@@ -199,7 +260,7 @@ router.get("/my-mlp-events", requireAuth, async (req, res): Promise<void> => {
     .innerJoin(mlpEventsTable, eq(mlpTeamsTable.eventId, mlpEventsTable.id))
     .innerJoin(clubsTable, eq(mlpEventsTable.clubId, clubsTable.id))
     .where(and(
-      eq(mlpEventsTable.isActive, true), eq(clubsTable.status, "approved"),
+      eq(mlpEventsTable.isActive, true), eq(clubsTable.status, "approved"), eq(mlpTeamsTable.waitlisted, false),
       sql`(${mlpTeamsTable.captainEmail} = ${email} or ${mlpTeamsTable.players} @> ${JSON.stringify([{ email }])}::jsonb)`,
     ))
     .orderBy(desc(mlpEventsTable.createdAt));
@@ -261,8 +322,8 @@ router.patch("/mlp-events/:id", requireAuth, async (req, res): Promise<void> => 
     const v = optionalInt(b.maxTeams, 2, 64);
     if (v === undefined) { res.status(400).json({ error: "Maximum teams must be between 2 and 64" }); return; }
     if (v !== null) {
-      const [c] = await db.select({ count: sql<number>`count(*)::int` }).from(mlpTeamsTable).where(eq(mlpTeamsTable.eventId, event.id));
-      if ((c?.count ?? 0) > v) { res.status(400).json({ error: `There are already ${c.count} teams. Remove a team first or choose a higher maximum.` }); return; }
+      const count = await spotCount(event.id);
+      if (count > v) { res.status(400).json({ error: `There are already ${count} teams. Remove a team first or choose a higher maximum.` }); return; }
     }
     updates.maxTeams = v;
   }
@@ -290,6 +351,7 @@ router.patch("/mlp-events/:id", requireAuth, async (req, res): Promise<void> => 
         .where(and(eq(mlpTiesTable.eventId, event.id), ne(mlpTiesTable.stage, "regular")));
     }
   }
+  if (updates.maxTeams !== undefined) await fillFromWaitlist(updated);
   res.json(updated);
 });
 
@@ -306,21 +368,32 @@ const hasSchedule = async (eventId: string) =>
   (await db.select({ id: mlpTiesTable.id }).from(mlpTiesTable).where(eq(mlpTiesTable.eventId, eventId)).limit(1)).length > 0;
 
 // Returns an error message when no team can be added, otherwise null.
-async function cannotAddTeam(event: Event, forAdmin: boolean): Promise<string | null> {
-  if (await hasSchedule(event.id)) {
-    return forAdmin ? "The schedule is already made. Reset it in Settings to add a team." : "Sign-up is closed: the schedule is already made.";
-  }
-  if (event.maxTeams != null) {
-    const [c] = await db.select({ count: sql<number>`count(*)::int` }).from(mlpTeamsTable).where(eq(mlpTeamsTable.eventId, event.id));
-    if ((c?.count ?? 0) >= event.maxTeams) return `This league is full (${event.maxTeams} teams).`;
-  }
+const isFull = async (event: Event) => event.maxTeams != null && (await spotCount(event.id)) >= event.maxTeams;
+
+// Returns an error message when a club admin cannot add a team, otherwise null.
+async function cannotAddTeam(event: Event): Promise<string | null> {
+  if (await hasSchedule(event.id)) return "The schedule is already made. Reset it in Settings to add a team.";
+  if (await isFull(event)) return `This league is full (${event.maxTeams} teams). Raise the maximum in Settings to add one.`;
   return null;
+}
+
+// When spots are free and no schedule exists yet, the first teams of the waiting list move in.
+async function fillFromWaitlist(event: Event): Promise<void> {
+  if (await hasSchedule(event.id)) return;
+  for (const team of await waitingTeams(event.id)) {
+    if (await isFull(event)) return;
+    await db.update(mlpTeamsTable).set({ waitlisted: false }).where(eq(mlpTeamsTable.id, team.id));
+    const [club] = await db.select({ name: clubsTable.name }).from(clubsTable).where(eq(clubsTable.id, event.clubId)).limit(1);
+    const info = { eventId: event.id, leagueName: event.name, clubName: club?.name ?? "the club", teamName: team.name, captainName: team.captainName ?? "the captain" };
+    if (team.captainEmail) sendMlpSpotOpenedEmail(team.captainEmail, info).catch(() => {});
+    clubAdminEmails(event.clubId).then((to) => sendMlpSpotFilledAdminEmail(to, info)).catch(() => {});
+  }
 }
 
 router.post("/mlp-events/:id/teams", requireAuth, async (req, res): Promise<void> => {
   const event = await loadManagedEvent(req, res, param(req, "id"));
   if (!event) return;
-  const blocked = await cannotAddTeam(event, true);
+  const blocked = await cannotAddTeam(event);
   if (blocked) { res.status(409).json({ error: blocked }); return; }
   const parsed = teamInput(req.body);
   if ("error" in parsed) { res.status(400).json({ error: parsed.error }); return; }
@@ -333,21 +406,37 @@ router.post("/mlp-events/:id/signup", requireAuth, async (req, res): Promise<voi
   const player = (req as any).player as Player;
   const event = await loadEvent(param(req, "id"), res);
   if (!event) return;
-  const [club] = await db.select({ status: clubsTable.status }).from(clubsTable).where(eq(clubsTable.id, event.clubId)).limit(1);
+  const [club] = await db.select({ status: clubsTable.status, name: clubsTable.name }).from(clubsTable).where(eq(clubsTable.id, event.clubId)).limit(1);
   if (!event.isActive || club?.status !== "approved") { res.status(404).json({ error: "Event not found" }); return; }
   if (!event.signupOpen) { res.status(403).json({ error: "Sign-up is not open for this league." }); return; }
   if (!player.emailVerified) { res.status(403).json({ error: "Please verify your email first (see the banner at the top of the page)." }); return; }
-  const blocked = await cannotAddTeam(event, false);
-  if (blocked) { res.status(409).json({ error: blocked }); return; }
+  if (await hasSchedule(event.id)) { res.status(409).json({ error: "Sign-up is closed: the schedule is already made." }); return; }
 
   const email = player.email.toLowerCase();
   const parsed = teamInput({ ...req.body, captain: { ...req.body.captain, email } });
   if ("error" in parsed) { res.status(400).json({ error: parsed.error }); return; }
   const teams = await eventTeams(event.id);
-  if (teams.some((t) => t.captainEmail === email)) { res.status(409).json({ error: "You have already signed up a team in this league." }); return; }
-  if (teams.some((t) => t.name.toLowerCase() === parsed.values.name.toLowerCase())) { res.status(409).json({ error: "That team name is already taken in this league." }); return; }
-  const [team] = await db.insert(mlpTeamsTable).values({ eventId: event.id, ...parsed.values }).returning();
+  const waiting = await waitingTeams(event.id);
+  const everyone = [...teams, ...waiting];
+  // Full league: the team goes on the waiting list. It also queues behind any team already waiting.
+  const waitlisted = waiting.length > 0 || (await isFull(event));
+  if (everyone.some((t) => t.captainEmail === email)) { res.status(409).json({ error: "You have already signed up a team in this league." }); return; }
+  if (everyone.some((t) => t.name.toLowerCase() === parsed.values.name.toLowerCase())) { res.status(409).json({ error: "That team name is already taken in this league." }); return; }
+  const short = rosterProblem(parsed.values.players);
+  if (short) { res.status(400).json({ error: short }); return; }
+  const [team] = await db.insert(mlpTeamsTable).values({ eventId: event.id, ...parsed.values, waitlisted }).returning();
   res.status(201).json(team);
+
+  // Emails go out after the answer; a mail problem never blocks a sign-up.
+  const info = {
+    eventId: event.id, leagueName: event.name, clubName: club?.name ?? "the club", teamName: team.name,
+    captainName: parsed.values.captainName, players: parsed.values.players,
+    firstDate: event.firstDate, startTime: event.startTime, location: event.location,
+    teamCount: teams.length + (waitlisted ? 0 : 1), maxTeams: event.maxTeams,
+    waitlistPosition: waitlisted ? waiting.length + 1 : null,
+  };
+  sendMlpSignupConfirmationEmail(email, info).catch(() => {});
+  clubAdminEmails(event.clubId).then((to) => sendMlpSignupAdminEmail(to, info)).catch(() => {});
 });
 
 // The team plus what the caller may do with it: a club admin always, the team's captain until the schedule is made.
@@ -372,6 +461,9 @@ router.patch("/mlp-teams/:teamId", requireAuth, async (req, res): Promise<void> 
   const body = ctx.admin ? req.body : { ...req.body, captain: { ...req.body.captain, email: ctx.team.captainEmail } };
   const parsed = teamInput(body);
   if ("error" in parsed) { res.status(400).json({ error: parsed.error }); return; }
+  // Captains must keep a playable roster; a club admin may save an incomplete one and finish it later.
+  const short = ctx.admin ? null : rosterProblem(parsed.values.players);
+  if (short) { res.status(400).json({ error: short }); return; }
   const [team] = await db.update(mlpTeamsTable).set(parsed.values).where(eq(mlpTeamsTable.id, ctx.team.id)).returning();
   res.json(team);
 });
@@ -379,8 +471,56 @@ router.patch("/mlp-teams/:teamId", requireAuth, async (req, res): Promise<void> 
 router.delete("/mlp-teams/:teamId", requireAuth, async (req, res): Promise<void> => {
   const ctx = await loadEditableTeam(req, res);
   if (!ctx) return;
-  if (ctx.scheduled) { res.status(409).json({ error: "The schedule is already made. Reset it in Settings to remove a team." }); return; }
+  if (ctx.scheduled) { res.status(409).json({ error: "The schedule is already made. Withdraw the team instead: its remaining matches become forfeits." }); return; }
   await db.delete(mlpTeamsTable).where(eq(mlpTeamsTable.id, ctx.team.id));
+  if (!ctx.team.waitlisted) await fillFromWaitlist(ctx.event);
+  res.json({ success: true });
+  if (!ctx.admin && !ctx.team.waitlisted) {
+    clubAdminEmails(ctx.event.clubId).then((to) => sendMlpTeamLeftAdminEmail(to, {
+      eventId: ctx.event.id, leagueName: ctx.event.name, teamName: ctx.team.name, captainName: ctx.team.captainName ?? "The captain",
+    })).catch(() => {});
+  }
+});
+
+async function loadAdminTeam(req: Request, res: Response) {
+  const [team] = await db.select().from(mlpTeamsTable).where(eq(mlpTeamsTable.id, param(req, "teamId"))).limit(1);
+  if (!team) { res.status(404).json({ error: "Team not found" }); return null; }
+  const event = await loadManagedEvent(req, res, team.eventId);
+  return event ? { team, event } : null;
+}
+
+// The club ticks a team as paid. Payment itself happens outside the site.
+router.put("/mlp-teams/:teamId/paid", requireAuth, async (req, res): Promise<void> => {
+  const ctx = await loadAdminTeam(req, res);
+  if (!ctx) return;
+  const [team] = await db.update(mlpTeamsTable).set({ paid: !!req.body?.paid }).where(eq(mlpTeamsTable.id, ctx.team.id)).returning();
+  res.json({ id: team.id, paid: team.paid });
+});
+
+// A team leaves mid-season: results so far stay, every match still to play becomes a forfeit.
+router.post("/mlp-teams/:teamId/withdraw", requireAuth, async (req, res): Promise<void> => {
+  const ctx = await loadAdminTeam(req, res);
+  if (!ctx) return;
+  if (!(await hasSchedule(ctx.event.id))) { res.status(409).json({ error: "There is no schedule yet. Remove the team instead." }); return; }
+  if (ctx.team.withdrawnAt) { res.json({ success: true }); return; }
+  await db.update(mlpTeamsTable).set({ withdrawnAt: new Date() }).where(eq(mlpTeamsTable.id, ctx.team.id));
+  await forfeitWithdrawn(ctx.event.id);
+  await syncPlayoffs(ctx.event.id);
+  res.json({ success: true });
+});
+
+router.post("/mlp-teams/:teamId/reinstate", requireAuth, async (req, res): Promise<void> => {
+  const ctx = await loadAdminTeam(req, res);
+  if (!ctx) return;
+  if (!ctx.team.withdrawnAt) { res.json({ success: true }); return; }
+  const [playoff] = await db.select({ id: mlpTiesTable.id }).from(mlpTiesTable)
+    .where(and(eq(mlpTiesTable.eventId, ctx.event.id), ne(mlpTiesTable.stage, "regular"))).limit(1);
+  if (playoff) { res.status(409).json({ error: "Championship day is already set up. Reset it in Settings before bringing a team back." }); return; }
+  await db.update(mlpTeamsTable).set({ withdrawnAt: null }).where(eq(mlpTeamsTable.id, ctx.team.id));
+  // Its forfeited matches are open again (a match against another withdrawn team stays a forfeit).
+  await db.update(mlpTiesTable).set({ forfeitBy: null, winnerId: null, updatedAt: new Date() })
+    .where(and(eq(mlpTiesTable.eventId, ctx.event.id), eq(mlpTiesTable.forfeitBy, ctx.team.id)));
+  await forfeitWithdrawn(ctx.event.id);
   res.json({ success: true });
 });
 
@@ -389,8 +529,13 @@ router.delete("/mlp-teams/:teamId", requireAuth, async (req, res): Promise<void>
 router.post("/mlp-events/:id/schedule", requireAuth, async (req, res): Promise<void> => {
   const event = await loadManagedEvent(req, res, param(req, "id"));
   if (!event) return;
-  const teams = await eventTeams(event.id);
+  const teams = (await eventTeams(event.id)).filter((t) => !t.withdrawnAt);
   if (teams.length < 2) { res.status(400).json({ error: "Add at least two teams first" }); return; }
+  const unpaid = teams.filter((t) => !t.paid).map((t) => t.name);
+  if (unpaid.length > 0) {
+    res.status(409).json({ error: `Not marked as paid: ${unpaid.join(", ")}. Mark ${unpaid.length === 1 ? "it" : "them"} as paid in the Teams tab, or remove ${unpaid.length === 1 ? "it" : "them"}, before creating the schedule.` });
+    return;
+  }
   const [anyTie] = await db.select({ id: mlpTiesTable.id }).from(mlpTiesTable).where(eq(mlpTiesTable.eventId, event.id)).limit(1);
   if (anyTie) { res.status(409).json({ error: "The schedule already exists" }); return; }
   const rounds = seasonSchedule(teams.map((t) => t.id), event.regularWeeks);
@@ -432,7 +577,7 @@ router.post("/mlp-events/:id/playoffs", requireAuth, async (req, res): Promise<v
     res.status(400).json({ error: "Enter every round-robin result before setting up championship week" });
     return;
   }
-  const ranked = computeTeamStandings(teams.map((t) => t.id), regular).map((s) => s.teamId);
+  const ranked = rankedActive(teams, ties);
   const lastDate = regular.map((t) => t.date).filter(Boolean).sort().pop();
   const date = isDate(req.body?.date) ? req.body.date : lastDate ? nextPlayDate(lastDate, event.skipDates ?? []) : null;
   const openers = championshipOpeners(ranked);
@@ -465,6 +610,7 @@ router.put("/mlp-ties/:tieId/score", requireAuth, async (req, res): Promise<void
       res.status(403).json({ error: "Only the two captains or a club admin can enter this score" });
       return;
     }
+    if (tie.forfeitBy) { res.status(409).json({ error: "This match was recorded as a forfeit. Ask a club admin to change it." }); return; }
     if (tie.stage === "regular") {
       const [playoff] = await db.select({ id: mlpTiesTable.id }).from(mlpTiesTable)
         .where(and(eq(mlpTiesTable.eventId, event.id), ne(mlpTiesTable.stage, "regular"))).limit(1);
@@ -477,10 +623,32 @@ router.put("/mlp-ties/:tieId/score", requireAuth, async (req, res): Promise<void
   const result = tieResult(parsed.scores);
   const winnerId = result.winner === "A" ? tie.teamAId : result.winner === "B" ? tie.teamBId : null;
   const [updated] = await db.update(mlpTiesTable)
-    .set({ scores: parsed.scores, winnerId, updatedAt: new Date() })
+    .set({ scores: parsed.scores, winnerId, forfeitBy: null, updatedAt: new Date() })
     .where(eq(mlpTiesTable.id, tie.id)).returning();
   if (tie.stage !== "regular") await syncPlayoffs(event.id);
   res.json({ ...updated, result });
+});
+
+// A team did not show up: the other team wins without a score. Club admins only. `teamId: null` undoes it.
+router.put("/mlp-ties/:tieId/forfeit", requireAuth, async (req, res): Promise<void> => {
+  const [tie] = await db.select().from(mlpTiesTable).where(eq(mlpTiesTable.id, param(req, "tieId"))).limit(1);
+  if (!tie) { res.status(404).json({ error: "Match not found" }); return; }
+  const event = await loadManagedEvent(req, res, tie.eventId);
+  if (!event) return;
+  const teamId = req.body?.teamId ?? null;
+  if (teamId === null) {
+    if (!tie.forfeitBy) { res.json(tie); return; }
+    const [side] = await db.select({ withdrawnAt: mlpTeamsTable.withdrawnAt }).from(mlpTeamsTable).where(eq(mlpTeamsTable.id, tie.forfeitBy)).limit(1);
+    if (side?.withdrawnAt) { res.status(409).json({ error: "This team has withdrawn from the league. Bring the team back first (Teams tab)." }); return; }
+    await db.update(mlpTiesTable).set({ forfeitBy: null, winnerId: null, updatedAt: new Date() }).where(eq(mlpTiesTable.id, tie.id));
+  } else {
+    if (teamId !== tie.teamAId && teamId !== tie.teamBId) { res.status(400).json({ error: "Choose one of the two teams of this match" }); return; }
+    await db.update(mlpTiesTable)
+      .set({ scores: {}, forfeitBy: teamId, winnerId: teamId === tie.teamAId ? tie.teamBId : tie.teamAId, updatedAt: new Date() })
+      .where(eq(mlpTiesTable.id, tie.id));
+  }
+  if (tie.stage !== "regular") await syncPlayoffs(event.id);
+  res.json({ success: true });
 });
 
 export default router;

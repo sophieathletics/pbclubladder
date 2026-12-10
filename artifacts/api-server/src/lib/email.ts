@@ -515,3 +515,135 @@ export async function sendClubRejectedEmail(club: { name: string; contactName: s
     ),
   });
 }
+
+// ── MLP leagues ──────────────────────────────────────────────────────────────
+
+interface MlpSignupInfo {
+  eventId: string; leagueName: string; clubName: string; teamName: string; captainName: string;
+  players: { firstName: string; lastName: string; gender: string; isCaptain?: boolean }[];
+  firstDate?: string | null; startTime?: string | null; location?: string | null;
+  teamCount: number; maxTeams?: number | null;
+  waitlistPosition?: number | null;
+}
+
+function mlpRosterHtml(players: MlpSignupInfo["players"]): string {
+  const rows = players.map((p) =>
+    `<li>${escapeHtml(`${p.firstName} ${p.lastName}`)} (${p.gender === "M" ? "man" : "woman"}${p.isCaptain ? ", captain" : ""})</li>`).join("");
+  return `<ul style="margin:8px 0 16px;padding-left:20px">${rows}</ul>`;
+}
+
+function mlpWhenHtml(i: MlpSignupInfo): string {
+  const parts = [
+    i.firstDate ? `First week: ${formatEmailDate(i.firstDate)}` : null,
+    i.startTime ? `Start time: ${escapeHtml(i.startTime)}` : null,
+    i.location ? `Where: ${escapeHtml(i.location)}` : null,
+  ].filter(Boolean);
+  return parts.length ? `<p>${parts.join("<br>")}</p>` : "";
+}
+
+export async function sendMlpSignupConfirmationEmail(to: string, i: MlpSignupInfo): Promise<void> {
+  if (i.waitlistPosition) {
+    await sendEmail({
+      to,
+      subject: `You are on the waiting list: ${i.leagueName}`,
+      html: baseTemplate(
+        `<h2 style="margin:0 0 12px;font-size:20px">Your team is on the waiting list</h2>
+         <p><strong>${escapeHtml(i.leagueName)}</strong> at ${escapeHtml(i.clubName)} is full. <strong>${escapeHtml(i.teamName)}</strong> is number ${i.waitlistPosition} on the waiting list.</p>
+         <p>If a spot opens, the first team on the list gets it automatically and its captain receives an email. There is nothing to pay for now.</p>
+         <p style="margin-bottom:0">Your roster:</p>
+         ${mlpRosterHtml(i.players)}
+         <p>You can change your roster or leave the waiting list on the league page.</p>`,
+        "Open the league", `${APP_URL}/mlp/${i.eventId}`,
+      ),
+    });
+    return;
+  }
+  await sendEmail({
+    to,
+    subject: `Your team ${i.teamName} is signed up: ${i.leagueName}`,
+    html: baseTemplate(
+      `<h2 style="margin:0 0 12px;font-size:20px">Your team is signed up</h2>
+       <p><strong>${escapeHtml(i.teamName)}</strong> is registered for <strong>${escapeHtml(i.leagueName)}</strong> at ${escapeHtml(i.clubName)}.</p>
+       ${mlpWhenHtml(i)}
+       <p style="margin-bottom:0">Your roster:</p>
+       ${mlpRosterHtml(i.players)}
+       <p>You can change your roster or withdraw your team on the league page until the club publishes the schedule. After that, ask the club.</p>
+       <p>As captain, you enter the scores after each match, logged in with this email. Your players see the team and the next match when they log in with the email you entered for them.</p>
+       <p>Entry fees are handled directly by the club. Your team is added to the schedule once the club has marked it as paid.</p>`,
+      "Open the league", `${APP_URL}/mlp/${i.eventId}`,
+    ),
+  });
+}
+
+export async function sendMlpSignupAdminEmail(to: string[], i: MlpSignupInfo): Promise<void> {
+  if (to.length === 0) return;
+  if (i.waitlistPosition) {
+    await sendEmail({
+      to,
+      subject: `Waiting list for ${i.leagueName}: ${i.teamName} (number ${i.waitlistPosition})`,
+      html: baseTemplate(
+        `<h2 style="margin:0 0 12px;font-size:20px">A team joined the waiting list</h2>
+         <p><strong>${escapeHtml(i.leagueName)}</strong> is full. <strong>${escapeHtml(i.teamName)}</strong> is number ${i.waitlistPosition} on the waiting list.</p>
+         <p style="margin-bottom:0">Captain: ${escapeHtml(i.captainName)}. Roster:</p>
+         ${mlpRosterHtml(i.players)}
+         <p>The first team on the list moves in automatically when a team is removed or when you raise the maximum.</p>`,
+        "Open the league", `${APP_URL}/mlp/${i.eventId}`,
+      ),
+    });
+    return;
+  }
+  const count = i.maxTeams ? `${i.teamCount} of ${i.maxTeams} teams` : `${i.teamCount} ${i.teamCount === 1 ? "team" : "teams"}`;
+  await sendEmail({
+    to,
+    subject: `New team in ${i.leagueName}: ${i.teamName} (${count})`,
+    html: baseTemplate(
+      `<h2 style="margin:0 0 12px;font-size:20px">A team signed up</h2>
+       <p><strong>${escapeHtml(i.teamName)}</strong> signed up for <strong>${escapeHtml(i.leagueName)}</strong>. The league now has ${count}.</p>
+       <p style="margin-bottom:0">Captain: ${escapeHtml(i.captainName)}. Roster:</p>
+       ${mlpRosterHtml(i.players)}
+       <p>Player emails are on the Teams tab of the league page. No payment was taken on the site.</p>`,
+      "Open the league", `${APP_URL}/mlp/${i.eventId}`,
+    ),
+  });
+}
+
+export async function sendMlpTeamLeftAdminEmail(to: string[], i: { eventId: string; leagueName: string; teamName: string; captainName: string }): Promise<void> {
+  if (to.length === 0) return;
+  await sendEmail({
+    to,
+    subject: `Team withdrew from ${i.leagueName}: ${i.teamName}`,
+    html: baseTemplate(
+      `<h2 style="margin:0 0 12px;font-size:20px">A team withdrew</h2>
+       <p>${escapeHtml(i.captainName)} withdrew <strong>${escapeHtml(i.teamName)}</strong> from <strong>${escapeHtml(i.leagueName)}</strong>. Its spot is open again.</p>`,
+      "Open the league", `${APP_URL}/mlp/${i.eventId}`,
+    ),
+  });
+}
+
+export async function sendMlpSpotOpenedEmail(to: string, i: { eventId: string; leagueName: string; clubName: string; teamName: string }): Promise<void> {
+  await sendEmail({
+    to,
+    subject: `A spot opened: ${i.teamName} is in ${i.leagueName}`,
+    html: baseTemplate(
+      `<h2 style="margin:0 0 12px;font-size:20px">A spot opened: your team is in</h2>
+       <p>A spot opened in <strong>${escapeHtml(i.leagueName)}</strong> at ${escapeHtml(i.clubName)}, and <strong>${escapeHtml(i.teamName)}</strong> was first on the waiting list. Your team now has the spot.</p>
+       <p>Entry fees are handled directly by the club. Your team is added to the schedule once the club has marked it as paid.</p>
+       <p>If you no longer want the spot, please withdraw your team on the league page so the next team can have it.</p>`,
+      "Open the league", `${APP_URL}/mlp/${i.eventId}`,
+    ),
+  });
+}
+
+export async function sendMlpSpotFilledAdminEmail(to: string[], i: { eventId: string; leagueName: string; teamName: string; captainName: string }): Promise<void> {
+  if (to.length === 0) return;
+  await sendEmail({
+    to,
+    subject: `Waiting list: ${i.teamName} moved into ${i.leagueName}`,
+    html: baseTemplate(
+      `<h2 style="margin:0 0 12px;font-size:20px">A team moved in from the waiting list</h2>
+       <p>A spot opened in <strong>${escapeHtml(i.leagueName)}</strong>. <strong>${escapeHtml(i.teamName)}</strong> (captain: ${escapeHtml(i.captainName)}) was first on the waiting list and now has the spot. The captain was told by email.</p>
+       <p>The team is not marked as paid yet.</p>`,
+      "Open the league", `${APP_URL}/mlp/${i.eventId}`,
+    ),
+  });
+}

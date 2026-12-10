@@ -120,7 +120,7 @@ function MyEventsContent() {
                     {m.next.date ? ` · ${formatSessionDate(m.next.date)}` : ""}{m.startTime ? `, ${m.startTime}` : ""}
                   </Fact>
                 ) : (
-                  <p className="text-muted-foreground">{m.scheduled ? "No match left to play." : "The schedule is not out yet."}</p>
+                  <p className="text-muted-foreground">{m.waitlisted ? "Your team is on the waiting list." : m.withdrawn ? "Your team has withdrawn from this league." : m.scheduled ? "No match left to play." : "The schedule is not out yet."}</p>
                 )}
                 {(m.won + m.lost) > 0 && <Fact label="Record">{m.won} won, {m.lost} lost</Fact>}
                 {m.location && <p className="text-muted-foreground"><MapPin className="inline w-3.5 h-3.5 mr-1" />{m.location}</p>}

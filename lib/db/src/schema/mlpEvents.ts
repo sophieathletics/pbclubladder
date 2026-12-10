@@ -38,6 +38,9 @@ export const mlpTeamsTable = pgTable("mlp_teams", {
   players: jsonb("players").$type<MlpPlayer[]>().notNull().default([]),
   captainName: text("captain_name"),
   captainEmail: text("captain_email"),
+  paid: boolean("paid").notNull().default(false), // ticked by the club; payment itself happens outside the site
+  waitlisted: boolean("waitlisted").notNull().default(false), // signed up after the league was full
+  withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }), // left the league mid-season; past results stay
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -54,5 +57,6 @@ export const mlpTiesTable = pgTable("mlp_ties", {
   teamBId: uuid("team_b_id").notNull().references(() => mlpTeamsTable.id, { onDelete: "cascade" }),
   scores: jsonb("scores").$type<MlpScores>().notNull().default({}),
   winnerId: uuid("winner_id"),
+  forfeitBy: uuid("forfeit_by"), // team that did not play; the other team is the winner, no scores
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
