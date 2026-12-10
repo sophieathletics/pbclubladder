@@ -52,6 +52,10 @@ export default function Register() {
       toast({ title: "Please select your sex", variant: "destructive" });
       return;
     }
+    if (!shareContact) {
+      toast({ title: "Please tick the contact sharing box", description: "Your club needs your email and phone number to run its events.", variant: "destructive" });
+      return;
+    }
     if (phone.replace(/\D/g, "").length < 7) {
       toast({ title: "Please enter your phone number", description: "A phone number with at least 7 digits is required.", variant: "destructive" });
       return;

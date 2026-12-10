@@ -37,6 +37,10 @@ router.post("/auth/register", async (req, res): Promise<void> => {
     res.status(400).json({ error: "A phone number is required" });
     return;
   }
+  if (shareContact !== true) {
+    res.status(400).json({ error: "Please agree to share your contact details with your club to create an account" });
+    return;
+  }
   const allowedSex = ["male", "female", "other"];
   if (!sex || !allowedSex.includes(sex)) {
     res.status(400).json({ error: "Sex must be one of: male, female, other" });
