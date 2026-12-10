@@ -103,7 +103,7 @@ export async function isClubAdmin(player: { id: string; role: string }, clubId: 
 
 export function requireCronSecret(req: Request, res: Response, next: NextFunction): void {
   const secret = req.headers["x-cron-secret"];
-  if (secret !== process.env.CRON_SECRET) {
+  if (!process.env.CRON_SECRET || secret !== process.env.CRON_SECRET) {
     res.status(401).json({ error: "Invalid cron secret" });
     return;
   }

@@ -3,12 +3,13 @@ import {
   db, clubsTable, clubMembersTable, playersTable, mlpEventsTable, mlpTeamsTable, mlpTiesTable,
   mlpFreeAgentsTable, mlpTeamInvitesTable, type MlpPlayer,
 } from "@workspace/db";
-import { eq, and, asc, desc, inArray, ne, sql } from "drizzle-orm";
+import { gte, eq, and, asc, desc, inArray, ne, sql } from "drizzle-orm";
 import {
   sendMlpSignupConfirmationEmail, sendMlpSignupAdminEmail, sendMlpTeamLeftAdminEmail,
   sendMlpSpotOpenedEmail, sendMlpSpotFilledAdminEmail,
   sendMlpFreeAgentAdminEmail, sendMlpTeamInviteEmail, sendMlpInviteAnswerEmail, sendMlpPlacedEmail, sendMlpTeammateEmails, sendMlpScoreEnteredEmail, sendMlpTeamRemovedEmail, sendMlpScheduleEmail,
 } from "../lib/email";
+import { oneAtATime } from "../lib/lock";
 import { requireAuth, isClubAdmin, parseToken } from "../lib/auth";
 import {
   tieResult, cleanScores, seasonSchedule, computeTeamStandings, type Scores,
@@ -290,11 +291,12 @@ router.get("/mlp-events/:id", async (req, res): Promise<void> => {
     : preview.as === "captain" ? previewTeam?.captainEmail ?? undefined
       : preview.as === "player" ? teamPlayers(previewTeam!).find((p) => !p.isCaptain && p.email)?.email ?? undefined
         : undefined;
-  const isMine = (t: Team) => !!myEmail && t.captainEmail === myEmail;
+  const verified = !!preview || !!realPlayer?.emailVerified;
+  const isMine = (t: Team) => verified && !!myEmail && t.captainEmail === myEmail;
   const teamView = (t: Team) => ({
     id: t.id, name: t.name, captainName: t.captainName, withdrawn: !!t.withdrawnAt,
     // Emails are for the club only; who has paid is for the club and the team's own captain.
-    players: teamPlayers(t).map((p) => (canManage ? p : isMine(t) ? { ...p, email: null } : { ...p, email: null, paid: undefined })),
+    players: teamPlayers(t).map((p) => (canManage ? p : isMine(t) ? p : { ...p, email: null, paid: undefined })),
     ...(canManage || isMine(t) ? { paid: t.paid, rosterProblem: rosterProblem(teamPlayers(t)) } : {}),
     ...(canManage ? { captainEmail: t.captainEmail } : {}),
   });
@@ -422,7 +424,7 @@ router.post("/mlp-events/demo", requireAuth, async (req, res): Promise<void> => 
 });
 
 // The club sends every player their team's schedule and the address. Can be sent again after a change.
-router.post("/mlp-events/:id/notify-schedule", requireAuth, async (req, res): Promise<void> => {
+router.post("/mlp-events/:id/notify-schedule", requireAuth, oneAtATime((req) => `mlp:${req.params.id}`), async (req, res): Promise<void> => {
   const event = await loadManagedEvent(req, res, param(req, "id"));
   if (!event) return;
   const ties = await eventTies(event.id);
@@ -590,7 +592,7 @@ async function fillFromWaitlist(event: Event): Promise<void> {
   }
 }
 
-router.post("/mlp-events/:id/teams", requireAuth, async (req, res): Promise<void> => {
+router.post("/mlp-events/:id/teams", requireAuth, oneAtATime((req) => `mlp:${req.params.id}`), async (req, res): Promise<void> => {
   const event = await loadManagedEvent(req, res, param(req, "id"));
   if (!event) return;
   const blocked = await cannotAddTeam(event);
@@ -614,7 +616,7 @@ router.post("/mlp-events/:id/teams", requireAuth, async (req, res): Promise<void
 });
 
 // A captain registers their own team. The captain is always the logged-in account.
-router.post("/mlp-events/:id/signup", requireAuth, async (req, res): Promise<void> => {
+router.post("/mlp-events/:id/signup", requireAuth, oneAtATime((req) => `mlp:${req.params.id}`), async (req, res): Promise<void> => {
   const player = (req as any).player as Player;
   const event = await loadEvent(param(req, "id"), res);
   if (!event) return;
@@ -662,7 +664,7 @@ async function loadEditableTeam(req: Request, res: Response) {
   const event = await loadEvent(team.eventId, res);
   if (!event) return null;
   const admin = await isClubAdmin(player, event.clubId);
-  const captain = !!team.captainEmail && team.captainEmail === player.email.toLowerCase();
+  const captain = !!player.emailVerified && !!team.captainEmail && team.captainEmail === player.email.toLowerCase();
   if (!admin && !captain) { res.status(403).json({ error: "Only the captain or a club admin can change this team" }); return null; }
   const scheduled = await hasSchedule(event.id);
   if (!admin && scheduled) { res.status(409).json({ error: "The schedule is made. Ask a club admin to change your team." }); return null; }
@@ -716,7 +718,7 @@ async function loadAdminTeam(req: Request, res: Response) {
 
 // The club ticks players as paid: one player (by email) or, without an email, the whole team.
 // Payment itself happens outside the site. The team counts as paid when every player is ticked.
-router.put("/mlp-teams/:teamId/paid", requireAuth, async (req, res): Promise<void> => {
+router.put("/mlp-teams/:teamId/paid", requireAuth, oneAtATime((req) => `mlpteam:${req.params.teamId}`), async (req, res): Promise<void> => {
   const ctx = await loadAdminTeam(req, res);
   if (!ctx) return;
   const paid = !!req.body?.paid;
@@ -751,14 +753,14 @@ router.post("/mlp-teams/:teamId/reinstate", requireAuth, async (req, res): Promi
   await db.update(mlpTeamsTable).set({ withdrawnAt: null }).where(eq(mlpTeamsTable.id, ctx.team.id));
   // Its forfeited matches are open again (a match against another withdrawn team stays a forfeit).
   await db.update(mlpTiesTable).set({ forfeitBy: null, winnerId: null, updatedAt: new Date() })
-    .where(and(eq(mlpTiesTable.eventId, ctx.event.id), eq(mlpTiesTable.forfeitBy, ctx.team.id)));
+    .where(and(eq(mlpTiesTable.eventId, ctx.event.id), eq(mlpTiesTable.forfeitBy, ctx.team.id), gte(mlpTiesTable.updatedAt, ctx.team.withdrawnAt)));
   await forfeitWithdrawn(ctx.event.id);
   res.json({ success: true });
 });
 
 // ── Club admin: schedule and playoffs ─────────────────────────────────────────
 
-router.post("/mlp-events/:id/schedule", requireAuth, async (req, res): Promise<void> => {
+router.post("/mlp-events/:id/schedule", requireAuth, oneAtATime((req) => `mlp:${req.params.id}`), async (req, res): Promise<void> => {
   const event = await loadManagedEvent(req, res, param(req, "id"));
   if (!event) return;
   const teams = (await eventTeams(event.id)).filter((t) => !t.withdrawnAt);
@@ -783,6 +785,8 @@ router.delete("/mlp-events/:id/schedule", requireAuth, async (req, res): Promise
   const event = await loadManagedEvent(req, res, param(req, "id"));
   if (!event) return;
   await db.delete(mlpTiesTable).where(eq(mlpTiesTable.eventId, event.id));
+  await db.update(mlpEventsTable).set({ scheduleNotifiedAt: null }).where(eq(mlpEventsTable.id, event.id));
+  await fillFromWaitlist(event);
   res.json({ success: true });
 });
 
@@ -798,7 +802,7 @@ router.patch("/mlp-events/:id/round-date", requireAuth, async (req, res): Promis
   res.json({ success: true });
 });
 
-router.post("/mlp-events/:id/playoffs", requireAuth, async (req, res): Promise<void> => {
+router.post("/mlp-events/:id/playoffs", requireAuth, oneAtATime((req) => `mlp:${req.params.id}`), async (req, res): Promise<void> => {
   const event = await loadManagedEvent(req, res, param(req, "id"));
   if (!event) return;
   const teams = await eventTeams(event.id);
@@ -827,7 +831,7 @@ router.delete("/mlp-events/:id/playoffs", requireAuth, async (req, res): Promise
 
 // ── Scores: either captain or a club admin. One entry is final, no dispute step. ──
 
-router.put("/mlp-ties/:tieId/score", requireAuth, async (req, res): Promise<void> => {
+router.put("/mlp-ties/:tieId/score", requireAuth, oneAtATime((req) => `mlptie:${req.params.tieId}`), async (req, res): Promise<void> => {
   const player = (req as any).player as Player;
   const [tie] = await db.select().from(mlpTiesTable).where(eq(mlpTiesTable.id, param(req, "tieId"))).limit(1);
   if (!tie) { res.status(404).json({ error: "Match not found" }); return; }
@@ -838,7 +842,7 @@ router.put("/mlp-ties/:tieId/score", requireAuth, async (req, res): Promise<void
   if (!admin) {
     const sides = await db.select({ captainEmail: mlpTeamsTable.captainEmail }).from(mlpTeamsTable)
       .where(inArray(mlpTeamsTable.id, [tie.teamAId, tie.teamBId]));
-    if (!sides.some((s) => s.captainEmail && s.captainEmail === player.email.toLowerCase())) {
+    if (!player.emailVerified || !sides.some((s) => s.captainEmail && s.captainEmail === player.email.toLowerCase())) {
       res.status(403).json({ error: "Only the two captains or a club admin can enter this score" });
       return;
     }
@@ -966,7 +970,7 @@ router.post("/mlp-free-agents/:agentId/invite", requireAuth, async (req, res): P
   const me = (req as any).player as Player;
   const ctx = await loadAgent(req, res);
   if (!ctx) return;
-  const [team] = (await eventTeams(ctx.event.id)).filter((t) => t.captainEmail === me.email.toLowerCase() && !t.withdrawnAt);
+  const [team] = me.emailVerified ? (await eventTeams(ctx.event.id)).filter((t) => t.captainEmail === me.email.toLowerCase() && !t.withdrawnAt) : [];
   if (!team) { res.status(403).json({ error: "Only the captain of a team in this league can invite a player" }); return; }
   if (await hasSchedule(ctx.event.id)) { res.status(409).json({ error: "The schedule is made. Ask a club admin to add a player to your team." }); return; }
   if (teamPlayers(team).length >= MAX_ROSTER) { res.status(409).json({ error: `Your team already has ${MAX_ROSTER} players.` }); return; }
@@ -993,6 +997,9 @@ router.post("/mlp-invites/:inviteId/:answer", requireAuth, async (req, res): Pro
   const [event] = await db.select().from(mlpEventsTable).where(eq(mlpEventsTable.id, row.agent.eventId)).limit(1);
   if (answer === "accept") {
     if (row.team.withdrawnAt) { res.status(409).json({ error: "This team has left the league." }); return; }
+    if (await hasSchedule(row.agent.eventId)) { res.status(409).json({ error: "The schedule is made. Ask a club admin to add you to the team." }); return; }
+    const taken = await alreadyOnAnotherTeam(row.agent.eventId, [{ firstName: "", lastName: "", gender: "F", email: me.email.toLowerCase() } as MlpPlayer], row.team.id);
+    if (taken) { res.status(409).json({ error: "You are already on a team in this league." }); return; }
     const problem = await addAgentToTeam(row.agent, me, row.team);
     if (problem) { res.status(409).json({ error: problem }); return; }
   } else {

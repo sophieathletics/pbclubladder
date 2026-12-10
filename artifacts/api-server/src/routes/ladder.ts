@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import { db, ladderStandingsTable, teamsTable, playersTable, seasonsTable, challengesTable, inactivityDropsTable } from "@workspace/db";
 import { eq, and, or, asc, desc } from "drizzle-orm";
 import { requireAuth, requireAdmin } from "../lib/auth";
-import { sanitizePublicPlayer } from "./auth";
+import { sanitizePublicPlayer, sanitizePublicTeam } from "./auth";
 
 const router: IRouter = Router();
 
@@ -19,7 +19,7 @@ async function enrichStanding(standing: any) {
   return {
     ...standing,
     team: {
-      ...team,
+      ...sanitizePublicTeam(team),
       player1: p1[0] ? sanitizePublicPlayer(p1[0]) : null,
       player2: p2[0] ? sanitizePublicPlayer(p2[0]) : null,
       standing,

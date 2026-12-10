@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, Link, useLocation } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { MainLayout } from "@/components/layout/main-layout";
@@ -53,7 +53,7 @@ export default function SessionLadderPage() {
   if (isLoading) {
     return <MainLayout><div className="max-w-3xl mx-auto py-8 px-4 space-y-4"><Skeleton className="h-20 w-full" /><Skeleton className="h-64 w-full" /></div></MainLayout>;
   }
-  if (error || !data) {
+  if (!data) {
     return (
       <MainLayout>
         <div className="max-w-3xl mx-auto py-16 px-4 text-center">
@@ -151,7 +151,7 @@ function LadderView({ data }: { data: View }) {
                 {data.full && <p className="w-full text-xs text-muted-foreground">This ladder is full ({ladder.maxPlayers} {fixed ? "pairs" : "players"}). You move in automatically when a spot opens.</p>}
               </div>
             ) : (
-              <Button asChild><Link href="/register">Create an account to sign up</Link></Button>
+              <Button asChild><Link href={`/register?redirect=${encodeURIComponent(`/weekly/${ladder.id}`)}`}>Create an account to sign up</Link></Button>
             )
           ) : (
             !canManage && <p className="text-sm text-muted-foreground">Sign-up is closed.</p>
@@ -443,14 +443,22 @@ function GameRow({ ladderId, game, label, canScore, showNumber }: { ladderId: st
 function CheckIn({ ladderId, session, entries }: { ladderId: string; session: any; entries: any[] }) {
   const { run } = useLadderActions(ladderId);
   const [open, setOpen] = useState(session.rounds.length === 0);
-  const attendance: Record<string, any> = session.attendance ?? {};
+  const [local, setLocal] = useState<Record<string, any> | null>(null);
+  const latest = useRef<Record<string, any>>(session.attendance ?? {});
+  const pending = useRef(0);
+  if (pending.current === 0) latest.current = session.attendance ?? {};
+  const attendance: Record<string, any> = local ?? session.attendance ?? {};
   const [subFor, setSubFor] = useState<string | null>(null);
   const [subName, setSubName] = useState("");
 
   const update = (entryId: string, value: { status: "absent" } | { status: "sub"; subName: string } | null) => {
-    const next = { ...attendance };
+    const next = { ...latest.current };
     if (value) next[entryId] = value; else delete next[entryId];
-    return run(() => apiFetch(`/api/ladder-sessions/${session.id}`, { method: "PATCH", body: JSON.stringify({ attendance: next }) }));
+    latest.current = next;
+    setLocal(next);
+    pending.current += 1;
+    return run(() => apiFetch(`/api/ladder-sessions/${session.id}`, { method: "PATCH", body: JSON.stringify({ attendance: next }) }))
+      .finally(() => { pending.current -= 1; if (pending.current === 0) setLocal(null); });
   };
 
   return (
@@ -595,6 +603,7 @@ function EntriesAdmin({ data }: { data: View }) {
 // ── Admin: settings ──────────────────────────────────────────────────────────
 
 function SettingsAdmin({ data }: { data: View }) {
+  const qc = useQueryClient();
   const { ladder, sessions, club } = data;
   const { run } = useLadderActions(ladder.id);
   const [, setLocation] = useLocation();
@@ -614,6 +623,7 @@ function SettingsAdmin({ data }: { data: View }) {
     try {
       await apiFetch(`/api/session-ladders/${ladder.id}`, { method: "DELETE" });
       toast({ title: "Ladder deleted" });
+      await qc.invalidateQueries({ queryKey: ["session-ladders"] });
       setLocation(club ? `/clubs/${club.slug}/manage?tab=weekly` : "/clubs");
     } catch (err: any) {
       toast({ title: "Error", description: err.message, variant: "destructive" });

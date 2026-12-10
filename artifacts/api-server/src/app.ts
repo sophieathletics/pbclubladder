@@ -92,4 +92,16 @@ app.use("/api/auth/reset-password", authLimiter);
 
 app.use("/api", router);
 
+app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction): void => {
+  if (res.headersSent) { next(err); return; }
+  const code = err?.code ?? err?.cause?.code;
+  if (code === "22P02") { res.status(404).json({ error: "Not found" }); return; }
+  if (code === "22007" || code === "22008") { res.status(400).json({ error: "That date is not valid." }); return; }
+  if (err?.type === "entity.too.large") { res.status(413).json({ error: "That file is too large." }); return; }
+  if (err?.type === "entity.parse.failed") { res.status(400).json({ error: "The request could not be read." }); return; }
+  if (String(err?.message ?? "").includes("not allowed by CORS")) { next(err); return; }
+  (_req as any).log?.error({ err }, "Unhandled error");
+  res.status(500).json({ error: "Something went wrong on our side. Please try again." });
+});
+
 export default app;

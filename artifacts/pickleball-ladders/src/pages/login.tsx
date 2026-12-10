@@ -31,7 +31,7 @@ export default function Login() {
           setToken(data.token);
           // If an explicit redirect was provided (e.g. from email link), honour it
           if (params.get("redirect")) {
-            setLocation(redirectTo);
+            setLocation(redirectTo, { replace: true });
             return;
           }
           // Otherwise smart-redirect: players with a team go to dashboard, others to ladders

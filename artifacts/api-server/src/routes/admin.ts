@@ -196,6 +196,15 @@ router.post("/admin/disputes/:id/resolve", requireAuth, async (req, res): Promis
     return;
   }
 
+  if (!result.disputeReason || result.disputeResolved) {
+    res.status(409).json({ error: "This dispute is already resolved." });
+    return;
+  }
+  if (action === "correct" && (!Array.isArray(correctedGames) || correctedGames.length === 0 || ![challenge?.challengerTeamId, challenge?.challengedTeamId].includes(winnerTeamId))) {
+    res.status(400).json({ error: "Give the corrected games and which of the two teams won." });
+    return;
+  }
+
   if (action === "cancel") {
     await db.update(matchResultsTable).set({ disputeResolved: true, confirmedAt: new Date() }).where(eq(matchResultsTable.matchId, id));
     await db.update(matchesTable).set({ status: "completed" }).where(eq(matchesTable.id, id));

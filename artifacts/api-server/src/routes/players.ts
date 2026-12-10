@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import { db, playersTable, teamsTable, ladderStandingsTable, seasonsTable } from "@workspace/db";
 import { eq, like, or, and, ilike } from "drizzle-orm";
 import { requireAuth } from "../lib/auth";
-import { sanitizePlayer } from "./auth";
+import { sanitizePlayer, sanitizePublicPlayer } from "./auth";
 
 const router: IRouter = Router();
 
@@ -20,12 +20,12 @@ router.get("/players", requireAuth, async (req, res): Promise<void> => {
           or(ilike(playersTable.fullName, `%${search}%`), ilike(playersTable.email, `%${search}%`))
         )
       ).limit(limit);
-    res.json(results.map(sanitizePlayer));
+    res.json(results.map(sanitizePublicPlayer));
     return;
   }
 
   const results = await query;
-  res.json(results.map(sanitizePlayer));
+  res.json(results.map(sanitizePublicPlayer));
 });
 
 router.get("/players/:id", requireAuth, async (req, res): Promise<void> => {
@@ -35,7 +35,8 @@ router.get("/players/:id", requireAuth, async (req, res): Promise<void> => {
     res.status(404).json({ error: "Player not found" });
     return;
   }
-  res.json(sanitizePlayer(player));
+  const me = (req as any).player;
+  res.json(me.id === player.id || me.role === "admin" ? sanitizePlayer(player) : sanitizePublicPlayer(player));
 });
 
 export default router;

@@ -260,6 +260,11 @@ router.delete("/admin/clubs/:id", requireAdmin, async (req, res): Promise<void> 
     res.status(409).json({ error: "This club still has ladders. Delete or move them first." });
     return;
   }
+  const [other] = (await db.execute(sql`select (select count(*) from mlp_events where club_id = ${id})::int as leagues, (select count(*) from session_ladders where club_id = ${id})::int as weekly`)).rows as any[];
+  if ((other?.leagues ?? 0) > 0 || (other?.weekly ?? 0) > 0) {
+    res.status(409).json({ error: `This club still has ${other.leagues} MLP league(s) and ${other.weekly} weekly ladder(s). Delete them first.` });
+    return;
+  }
   const [club] = await db.delete(clubsTable).where(eq(clubsTable.id, id)).returning();
   if (!club) { res.status(404).json({ error: "Club not found" }); return; }
   res.json({ success: true });
@@ -284,7 +289,8 @@ router.get("/clubs/:slug/logo", async (req, res): Promise<void> => {
   if (!row) { res.status(404).end(); return; }
   res.setHeader("Content-Type", row.mime);
   // The link carries a version number that changes with every upload, so the image can be cached for good.
-  res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+  // A link without the version number must always show the current logo.
+  res.setHeader("Cache-Control", req.query.v ? "public, max-age=31536000, immutable" : "no-cache");
   res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.end(Buffer.from(row.data, "base64"));

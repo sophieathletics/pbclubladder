@@ -275,8 +275,14 @@ export function sanitizePlayer(player: any) {
 // Use this when returning player data to OTHER users (public/leaderboard)
 // Strips all PII — only returns what's needed for display
 export function sanitizePublicPlayer(player: any) {
-  const { passwordHash, email, phone, ...safe } = player;
-  return safe;
+  const { id, fullName, firstName, lastName, selfRating, sex } = player;
+  return { id, fullName, firstName, lastName, selfRating, sex };
+}
+
+// A team as people outside it see it: no payment references, refunds or reminders.
+export function sanitizePublicTeam(team: any) {
+  const { id, seasonId, player1Id, player2Id, teamName, status, paymentStatus, withdrawnAt, createdAt } = team;
+  return { id, seasonId, player1Id, player2Id, teamName, status, paymentStatus, withdrawnAt, createdAt };
 }
 
 export default router;

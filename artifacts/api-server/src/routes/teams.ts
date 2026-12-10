@@ -3,7 +3,7 @@ import express from "express";
 import { db, teamsTable, playersTable, ladderStandingsTable, seasonsTable, laddersTable, matchesTable, matchScoresTable, matchResultsTable, challengesTable, teamInvitationsTable } from "@workspace/db";
 import { eq, and, or, ilike, desc, asc, inArray, isNull, sql } from "drizzle-orm";
 import { requireAuth, requireAdmin } from "../lib/auth";
-import { sanitizePlayer } from "./auth";
+import { sanitizePlayer, sanitizePublicPlayer, sanitizePublicTeam } from "./auth";
 import { refundPlayer } from "./payments";
 import { sendTeamWithdrawnEmail, sendWithdrawalConfirmationEmail } from "../lib/email";
 import { notifyPlayers } from "../lib/notifications";
@@ -119,7 +119,10 @@ router.post("/teams/:id/withdraw", requireAuth, express.json(), async (req, res)
   });
 });
 
-async function enrichTeam(team: any) {
+// With a viewer who is not on the team (and not the platform owner), contact details and payment references are left out.
+async function enrichTeam(team: any, viewer?: any) {
+  const outsider = !!viewer && viewer.role !== "admin" && viewer.id !== team.player1Id && viewer.id !== team.player2Id;
+  const person = outsider ? sanitizePublicPlayer : sanitizePlayer;
   const [p1, p2] = await Promise.all([
     db.select().from(playersTable).where(eq(playersTable.id, team.player1Id)).limit(1),
     db.select().from(playersTable).where(eq(playersTable.id, team.player2Id)).limit(1),
@@ -131,9 +134,9 @@ async function enrichTeam(team: any) {
     [ladder] = await db.select().from(laddersTable).where(eq(laddersTable.id, season.ladderId)).limit(1);
   }
   return {
-    ...team,
-    player1: p1[0] ? sanitizePlayer(p1[0]) : null,
-    player2: p2[0] ? sanitizePlayer(p2[0]) : null,
+    ...(outsider ? sanitizePublicTeam(team) : team),
+    player1: p1[0] ? person(p1[0]) : null,
+    player2: p2[0] ? person(p2[0]) : null,
     standing: standing ?? null,
     season: season ? { ...season, ladder: ladder ?? null } : null,
   };
@@ -148,7 +151,7 @@ router.get("/teams", requireAuth, async (req, res): Promise<void> => {
   if (status) teams = teams.filter(t => t.status === status);
   if (search) {
     const s = (search as string).toLowerCase();
-    const enriched = await Promise.all(teams.map(enrichTeam));
+    const enriched = await Promise.all(teams.map((t) => enrichTeam(t, (req as any).player)));
     const filtered = enriched.filter(t =>
       t.teamName.toLowerCase().includes(s) ||
       t.player1?.fullName?.toLowerCase().includes(s) ||
@@ -158,7 +161,7 @@ router.get("/teams", requireAuth, async (req, res): Promise<void> => {
     return;
   }
 
-  const enriched = await Promise.all(teams.map(enrichTeam));
+  const enriched = await Promise.all(teams.map((t) => enrichTeam(t, (req as any).player)));
   res.json(enriched);
 });
 
@@ -210,7 +213,7 @@ router.get("/teams/:id", requireAuth, async (req, res): Promise<void> => {
     res.status(404).json({ error: "Team not found" });
     return;
   }
-  const enriched = await enrichTeam(team);
+  const enriched = await enrichTeam(team, (req as any).player);
   res.json(enriched);
 });
 

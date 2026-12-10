@@ -67,7 +67,7 @@ export default function MlpEventPage() {
   if (isLoading) {
     return <MainLayout><div className="max-w-3xl mx-auto py-8 px-4 space-y-4"><Skeleton className="h-20 w-full" /><Skeleton className="h-64 w-full" /></div></MainLayout>;
   }
-  if (error || !data) {
+  if (!data) {
     return (
       <MainLayout>
         <div className="max-w-3xl mx-auto py-16 px-4 text-center">
@@ -952,6 +952,7 @@ function SettingsPanel({ event, club, hasSchedule, hasPlayoffs, run }: {
   event: any; club: any; hasSchedule: boolean; hasPlayoffs: boolean;
   run: (fn: () => Promise<unknown>, success?: string) => Promise<boolean>;
 }) {
+  const qc = useQueryClient();
   const [, setLocation] = useLocation();
   const [f, setF] = useState({
     name: event.name, description: event.description ?? "", location: event.location ?? "", startTime: event.startTime ?? "",
@@ -1072,7 +1073,7 @@ function SettingsPanel({ event, club, hasSchedule, hasPlayoffs, run }: {
             </div>
             <Confirm title="Delete this league?" text="The league, its teams, matches and scores will be deleted. This cannot be undone." action="Delete league"
               onConfirm={async () => {
-                if (await run(() => apiFetch(`/api/mlp-events/${event.id}`, { method: "DELETE" }), "League deleted")) setLocation(club ? `/clubs/${club.slug}/manage?tab=mlp` : "/clubs");
+                if (await run(() => apiFetch(`/api/mlp-events/${event.id}`, { method: "DELETE" }), "League deleted")) { await qc.invalidateQueries({ queryKey: ["mlp-events"] }); setLocation(club ? `/clubs/${club.slug}/manage?tab=mlp` : "/clubs"); }
               }}
               trigger={<Button size="sm" variant="destructive">Delete</Button>} />
           </div>

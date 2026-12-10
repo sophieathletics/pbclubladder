@@ -5,6 +5,7 @@ import {
   type SessionAttendance,
 } from "@workspace/db";
 import { eq, and, asc, desc, inArray, isNull, sql } from "drizzle-orm";
+import { oneAtATime } from "../lib/lock";
 import { requireAuth, isClubAdmin, parseToken } from "../lib/auth";
 import {
   computeStandings, pickByes, planUpDownRound, nextUpDownOrder, planMixerRound, buildPairHistory,
@@ -177,7 +178,7 @@ router.get("/session-ladders/:id", async (req, res): Promise<void> => {
 
 // ── Players: join / leave ─────────────────────────────────────────────────────
 
-router.post("/session-ladders/:id/join", requireAuth, async (req, res): Promise<void> => {
+router.post("/session-ladders/:id/join", requireAuth, oneAtATime((req) => `wl:${req.params.id}`), async (req, res): Promise<void> => {
   const player: Player = (req as any).player;
   const ladder = await loadLadder(param(req, "id"), res);
   if (!ladder) return;
@@ -201,11 +202,11 @@ router.post("/session-ladders/:id/join", requireAuth, async (req, res): Promise<
   res.status(201).json({ id: entry.id, waitlisted, waitlistPosition: waitlisted ? waiting.length + 1 : null });
 });
 
-router.post("/session-ladders/:id/leave", requireAuth, async (req, res): Promise<void> => {
+router.post("/session-ladders/:id/leave", requireAuth, oneAtATime((req) => `wl:${req.params.id}`), async (req, res): Promise<void> => {
   const player: Player = (req as any).player;
   const ladder = await loadLadder(param(req, "id"), res);
   if (!ladder) return;
-  const mine = [...await activeEntries(ladder.id), ...await waitingEntries(ladder.id)].find((e) => e.player1Id === player.id);
+  const mine = [...await activeEntries(ladder.id), ...await waitingEntries(ladder.id)].find((e) => e.player1Id === player.id || e.player2Id === player.id);
   if (!mine) { res.status(404).json({ error: "You are not signed up" }); return; }
   if (mine.waitlisted) await db.delete(sessionLadderEntriesTable).where(eq(sessionLadderEntriesTable.id, mine.id));
   else {
@@ -328,7 +329,7 @@ router.get("/session-ladders/:id/entries", requireAuth, async (req, res): Promis
   })));
 });
 
-router.post("/session-ladders/:id/entries", requireAuth, async (req, res): Promise<void> => {
+router.post("/session-ladders/:id/entries", requireAuth, oneAtATime((req) => `wl:${req.params.id}`), async (req, res): Promise<void> => {
   const ladder = await loadManagedLadder(req, res, param(req, "id"));
   if (!ladder) return;
   const name = clean(req.body?.name);
@@ -448,7 +449,7 @@ router.delete("/ladder-sessions/:sessionId", requireAuth, async (req, res): Prom
 
 // ── Club admin: rounds ───────────────────────────────────────────────────────
 
-router.post("/ladder-sessions/:sessionId/rounds", requireAuth, async (req, res): Promise<void> => {
+router.post("/ladder-sessions/:sessionId/rounds", requireAuth, oneAtATime((req) => `wls:${req.params.sessionId}`), async (req, res): Promise<void> => {
   const ctx = await loadManagedSession(req, res);
   if (!ctx) return;
   const { session, ladder } = ctx;
