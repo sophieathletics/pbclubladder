@@ -569,7 +569,7 @@ export async function sendMlpSignupConfirmationEmail(to: string, i: MlpSignupInf
        ${mlpRosterHtml(i.players)}
        <p>You can change your roster or withdraw your team on the league page until the club publishes the schedule. After that, ask the club.</p>
        <p>As captain, you enter the scores after each match, logged in with this email. Your players see the team and the next match when they log in with the email you entered for them.</p>
-       <p>Entry fees are handled directly by the club. Your team is added to the schedule once the club has marked it as paid.</p>`,
+       <p>Entry fees are handled directly by the club. Your team is added to the schedule once the club has marked every player as paid.</p>`,
       "Open the league", `${APP_URL}/mlp/${i.eventId}`,
     ),
   });
@@ -627,7 +627,7 @@ export async function sendMlpSpotOpenedEmail(to: string, i: { eventId: string; l
     html: baseTemplate(
       `<h2 style="margin:0 0 12px;font-size:20px">A spot opened: your team is in</h2>
        <p>A spot opened in <strong>${escapeHtml(i.leagueName)}</strong> at ${escapeHtml(i.clubName)}, and <strong>${escapeHtml(i.teamName)}</strong> was first on the waiting list. Your team now has the spot.</p>
-       <p>Entry fees are handled directly by the club. Your team is added to the schedule once the club has marked it as paid.</p>
+       <p>Entry fees are handled directly by the club. Your team is added to the schedule once the club has marked every player as paid.</p>
        <p>If you no longer want the spot, please withdraw your team on the league page so the next team can have it.</p>`,
       "Open the league", `${APP_URL}/mlp/${i.eventId}`,
     ),
@@ -642,7 +642,7 @@ export async function sendMlpSpotFilledAdminEmail(to: string[], i: { eventId: st
     html: baseTemplate(
       `<h2 style="margin:0 0 12px;font-size:20px">A team moved in from the waiting list</h2>
        <p>A spot opened in <strong>${escapeHtml(i.leagueName)}</strong>. <strong>${escapeHtml(i.teamName)}</strong> (captain: ${escapeHtml(i.captainName)}) was first on the waiting list and now has the spot. The captain was told by email.</p>
-       <p>The team is not marked as paid yet.</p>`,
+       <p>Its players are not marked as paid yet.</p>`,
       "Open the league", `${APP_URL}/mlp/${i.eventId}`,
     ),
   });

@@ -14,10 +14,12 @@ import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
 import { useQuery } from "@tanstack/react-query";
 import { API_BASE, TOKEN_KEY } from "@/lib/api-base";
+import { useAuth } from "@/lib/auth-context";
 
 export function Navbar() {
   const { data: player, isLoading } = useGetCurrentPlayer();
   const logout = useLogoutPlayer();
+  const { logout: clearSession } = useAuth();
   const [, setLocation] = useLocation();
 
   const { data: notificationsData } = useListNotifications(
@@ -39,8 +41,10 @@ export function Navbar() {
   const unreadCount = notificationsData?.unreadCount || 0;
 
   const handleLogout = () => {
+    // The saved login must go even if the server call fails, otherwise the next visit is logged in again.
     logout.mutate(undefined, {
-      onSuccess: () => {
+      onSettled: () => {
+        clearSession();
         setLocation("/login");
       },
     });

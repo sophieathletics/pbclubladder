@@ -27,6 +27,7 @@ export interface MlpPlayer {
   gender: "F" | "M";
   email: string | null;
   isCaptain?: boolean;
+  paid?: boolean; // ticked by the club, per player
 }
 
 // Teams are entered by the club admin. Captain and players are matched to accounts by email.
@@ -38,7 +39,7 @@ export const mlpTeamsTable = pgTable("mlp_teams", {
   players: jsonb("players").$type<MlpPlayer[]>().notNull().default([]),
   captainName: text("captain_name"),
   captainEmail: text("captain_email"),
-  paid: boolean("paid").notNull().default(false), // ticked by the club; payment itself happens outside the site
+  paid: boolean("paid").notNull().default(false), // true when every player is ticked as paid; payment itself happens outside the site
   waitlisted: boolean("waitlisted").notNull().default(false), // signed up after the league was full
   withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }), // left the league mid-season; past results stay
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

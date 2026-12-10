@@ -153,7 +153,7 @@ function EventView({ data }: { data: View }) {
             <p className="text-lg font-bold mt-0.5">{ties.length === 0 ? "The schedule is not out yet." : "No match left to play."}</p>
           )}
           {myTeams.length > 0 && ties.length > 0 && <p className="text-sm opacity-90 mt-1">Enter the scores on your match below once you've played. One entry is enough for both teams.</p>}
-          {myUnpaid.length > 0 && <p className="text-sm opacity-90 mt-1">Payment not confirmed yet. The club adds your team to the schedule once it is marked as paid.</p>}
+          {myUnpaid.length > 0 && <p className="text-sm opacity-90 mt-1">Payment not confirmed yet for every player (see the Teams tab). The club adds your team to the schedule once all players are marked as paid.</p>}
         </div>
       )}
 
@@ -226,7 +226,7 @@ function EventView({ data }: { data: View }) {
                 </p>
                 {unpaidTeams.length > 0 && (
                   <p className="text-sm text-amber-700" data-testid="mlp-unpaid-warning">
-                    Not marked as paid: {unpaidTeams.map((t: any) => t.name).join(", ")}. Only paid teams go into the schedule: mark {unpaidTeams.length === 1 ? "it" : "them"} as paid in the Teams tab, or remove {unpaidTeams.length === 1 ? "it" : "them"}.
+                    Players not marked as paid in: {unpaidTeams.map((t: any) => t.name).join(", ")}. Only fully paid teams go into the schedule: tick the players as paid in the Teams tab, or remove the team.
                   </p>
                 )}
                 <Button
@@ -684,6 +684,9 @@ function TeamCard({ team, canManage, locked, hasPlayoffs, run, mine, isCaptain, 
 }) {
   const [editing, setEditing] = useState(false);
   const waiting = waitPosition != null;
+  const roster: any[] = team.players ?? [];
+  const showPaid = !waiting && !team.withdrawn && team.paid !== undefined;
+  const paidCount = roster.filter((p) => p.paid).length;
   const post = (path: string, success: string, body?: unknown, method = "POST") =>
     run(() => apiFetch(`/api/mlp-teams/${team.id}/${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) }), success);
   return (
@@ -704,8 +707,8 @@ function TeamCard({ team, canManage, locked, hasPlayoffs, run, mine, isCaptain, 
                   {waiting && <span className="text-muted-foreground font-normal">{waitPosition}.</span>}
                   {team.name}
                   {team.withdrawn && <Badge variant="secondary" className="text-[10px]">Withdrawn</Badge>}
-                  {!waiting && !team.withdrawn && team.paid === true && <Badge variant="outline" className="text-[10px] border-green-600 text-green-700">Paid</Badge>}
-                  {!waiting && !team.withdrawn && team.paid === false && <Badge variant="outline" className="text-[10px] border-amber-600 text-amber-700">Not paid</Badge>}
+                  {showPaid && team.paid && <Badge variant="outline" className="text-[10px] border-green-600 text-green-700">All paid</Badge>}
+                  {showPaid && !team.paid && <Badge variant="outline" className="text-[10px] border-amber-600 text-amber-700">{paidCount} of {roster.length} paid</Badge>}
                 </p>
                 <ul className="mt-1 space-y-0.5">
                   {(team.players ?? []).map((p: any, i: number) => (
@@ -714,6 +717,15 @@ function TeamCard({ team, canManage, locked, hasPlayoffs, run, mine, isCaptain, 
                       <span className="text-xs text-muted-foreground">{p.gender === "M" ? "Man" : "Woman"}</span>
                       {p.isCaptain && <Badge variant="outline" className="text-[10px]">Captain</Badge>}
                       {canManage && p.email && <span className="text-xs text-muted-foreground">{p.email}</span>}
+                      {showPaid && canManage && p.email && (
+                        <button type="button"
+                          className={`text-[11px] rounded-full border px-2 py-0.5 ${p.paid ? "border-green-600 text-green-700" : "border-amber-600 text-amber-700"} hover:bg-muted`}
+                          aria-label={`${p.firstName} ${p.lastName}: ${p.paid ? "paid, click to mark as not paid" : "not paid, click to mark as paid"}`}
+                          onClick={() => post("paid", p.paid ? `${p.firstName} marked as not paid` : `${p.firstName} marked as paid`, { paid: !p.paid, email: p.email }, "PUT")}>
+                          {p.paid ? "✓ Paid" : "Mark paid"}
+                        </button>
+                      )}
+                      {showPaid && !canManage && <span className={`text-[11px] ${p.paid ? "text-green-700" : "text-amber-700"}`}>{p.paid ? "Paid" : "Not paid yet"}</span>}
                     </li>
                   ))}
                 </ul>
@@ -738,8 +750,8 @@ function TeamCard({ team, canManage, locked, hasPlayoffs, run, mine, isCaptain, 
             {canManage && !waiting && (
               <div className="mt-3 pt-3 border-t flex gap-2 flex-wrap">
                 {!team.withdrawn && (
-                  <Button size="sm" variant="outline" onClick={() => post("paid", team.paid ? "Marked as not paid" : "Marked as paid", { paid: !team.paid }, "PUT")} data-testid={`btn-mlp-paid-${team.id}`}>
-                    {team.paid ? "Mark as not paid" : "Mark as paid"}
+                  <Button size="sm" variant="outline" onClick={() => post("paid", team.paid ? "All players marked as not paid" : "All players marked as paid", { paid: !team.paid }, "PUT")} data-testid={`btn-mlp-paid-${team.id}`}>
+                    {team.paid ? "Mark all as not paid" : "Mark all as paid"}
                   </Button>
                 )}
                 {locked && !team.withdrawn && (

@@ -101,8 +101,10 @@ function teamPlayers(team: { players: unknown }): MlpPlayer[] {
   const list = Array.isArray(team.players) ? team.players : [];
   return list.map((p: any) => typeof p === "string"
     ? { firstName: p, lastName: "", gender: "F" as const, email: null }
-    : { firstName: p.firstName ?? "", lastName: p.lastName ?? "", gender: p.gender === "M" ? "M" as const : "F" as const, email: p.email ?? null, isCaptain: !!p.isCaptain });
+    : { firstName: p.firstName ?? "", lastName: p.lastName ?? "", gender: p.gender === "M" ? "M" as const : "F" as const, email: p.email ?? null, isCaptain: !!p.isCaptain, paid: !!p.paid });
 }
+const allPaid = (players: MlpPlayer[]) => players.length > 0 && players.every((p) => p.paid);
+const unpaidCount = (t: Team) => teamPlayers(t).filter((p) => !p.paid).length;
 
 // No-play dates: a short list of valid dates, sorted, without doubles. Returns undefined when invalid.
 function skipDatesInput(v: unknown): string[] | undefined {
@@ -226,8 +228,8 @@ router.get("/mlp-events/:id", async (req, res): Promise<void> => {
   const isMine = (t: Team) => !!myEmail && t.captainEmail === myEmail;
   const teamView = (t: Team) => ({
     id: t.id, name: t.name, captainName: t.captainName, withdrawn: !!t.withdrawnAt,
-    players: teamPlayers(t).map((p) => (canManage ? p : { ...p, email: null })),
-    // Only the club and the team's own captain see whether it is paid or short of players.
+    // Emails are for the club only; who has paid is for the club and the team's own captain.
+    players: teamPlayers(t).map((p) => (canManage ? p : isMine(t) ? { ...p, email: null } : { ...p, email: null, paid: undefined })),
     ...(canManage || isMine(t) ? { paid: t.paid, rosterProblem: rosterProblem(teamPlayers(t)) } : {}),
     ...(canManage ? { captainEmail: t.captainEmail } : {}),
   });
@@ -465,7 +467,10 @@ router.patch("/mlp-teams/:teamId", requireAuth, async (req, res): Promise<void> 
   // Captains must keep a playable roster; a club admin may save an incomplete one and finish it later.
   const short = ctx.admin ? null : rosterProblem(parsed.values.players);
   if (short) { res.status(400).json({ error: short }); return; }
-  const [team] = await db.update(mlpTeamsTable).set(parsed.values).where(eq(mlpTeamsTable.id, ctx.team.id)).returning();
+  // Paid ticks follow each player (matched on email); a new player starts as not paid.
+  const wasPaid = new Set(teamPlayers(ctx.team).filter((p) => p.paid && p.email).map((p) => p.email));
+  const players = parsed.values.players.map((p) => ({ ...p, paid: !!p.email && wasPaid.has(p.email) }));
+  const [team] = await db.update(mlpTeamsTable).set({ ...parsed.values, players, paid: allPaid(players) }).where(eq(mlpTeamsTable.id, ctx.team.id)).returning();
   res.json(team);
 });
 
@@ -490,11 +495,17 @@ async function loadAdminTeam(req: Request, res: Response) {
   return event ? { team, event } : null;
 }
 
-// The club ticks a team as paid. Payment itself happens outside the site.
+// The club ticks players as paid: one player (by email) or, without an email, the whole team.
+// Payment itself happens outside the site. The team counts as paid when every player is ticked.
 router.put("/mlp-teams/:teamId/paid", requireAuth, async (req, res): Promise<void> => {
   const ctx = await loadAdminTeam(req, res);
   if (!ctx) return;
-  const [team] = await db.update(mlpTeamsTable).set({ paid: !!req.body?.paid }).where(eq(mlpTeamsTable.id, ctx.team.id)).returning();
+  const paid = !!req.body?.paid;
+  const email = clean(req.body?.email)?.toLowerCase() ?? null;
+  const current = teamPlayers(ctx.team);
+  if (email && !current.some((p) => p.email === email)) { res.status(404).json({ error: "That player is not on this team" }); return; }
+  const players = current.map((p) => (!email || p.email === email ? { ...p, paid } : p));
+  const [team] = await db.update(mlpTeamsTable).set({ players, paid: allPaid(players) }).where(eq(mlpTeamsTable.id, ctx.team.id)).returning();
   res.json({ id: team.id, paid: team.paid });
 });
 
@@ -532,9 +543,9 @@ router.post("/mlp-events/:id/schedule", requireAuth, async (req, res): Promise<v
   if (!event) return;
   const teams = (await eventTeams(event.id)).filter((t) => !t.withdrawnAt);
   if (teams.length < 2) { res.status(400).json({ error: "Add at least two teams first" }); return; }
-  const unpaid = teams.filter((t) => !t.paid).map((t) => t.name);
+  const unpaid = teams.filter((t) => !t.paid).map((t) => `${t.name} (${unpaidCount(t)} not paid)`);
   if (unpaid.length > 0) {
-    res.status(409).json({ error: `Not marked as paid: ${unpaid.join(", ")}. Mark ${unpaid.length === 1 ? "it" : "them"} as paid in the Teams tab, or remove ${unpaid.length === 1 ? "it" : "them"}, before creating the schedule.` });
+    res.status(409).json({ error: `Players not marked as paid: ${unpaid.join(", ")}. Tick them as paid in the Teams tab, or remove the team, before creating the schedule.` });
     return;
   }
   const [anyTie] = await db.select({ id: mlpTiesTable.id }).from(mlpTiesTable).where(eq(mlpTiesTable.eventId, event.id)).limit(1);
